@@ -1,0 +1,6 @@
+{
+  "name": "Bhasha Setu",
+  "description": "AI-powered vernacular pedagogy and classroom translation platform bridging Hindi teachers with Ho, Mundari, and Santhali students across Jharkhand.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
