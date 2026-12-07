@@ -8,6 +8,15 @@ import type {
 } from '../types';
 
 async function parseJsonResponse<T>(res: Response): Promise<T> {
+  const contentType = res.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) {
+    if (!res.ok) {
+      throw new Error(
+        `API endpoint returned status ${res.status}. Make sure the server API routes and GEMINI_API_KEY are deployed.`
+      );
+    }
+    throw new Error('Server returned an unexpected non-JSON response.');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message =

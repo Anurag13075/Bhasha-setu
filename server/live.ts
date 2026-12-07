@@ -1,17 +1,20 @@
 import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import type http from 'http';
 import { WebSocket, WebSocketServer } from 'ws';
+import { getGeminiApiKey } from './env.ts';
 
-// Dedicated module-scope v1beta client for Gemini Live API (BidiGenerateContent)
-export const liveAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
+// Dedicated v1beta client factory for Gemini Live API (BidiGenerateContent)
+function getLiveAi(): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey: getGeminiApiKey(),
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
     },
-  },
-});
+  });
+}
 
 const LIVE_MODEL = 'gemini-4-live';
 
@@ -73,8 +76,8 @@ export function attachLiveVoiceServer(server: http.Server) {
   });
 
   wss.on('connection', (clientWs) => {
-    let liveSession: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
-    let sessionPromise: Promise<Awaited<ReturnType<typeof liveAi.live.connect>>> | null = null;
+    let liveSession: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null = null;
+    let sessionPromise: Promise<Awaited<ReturnType<GoogleGenAI['live']['connect']>>> | null = null;
     let isClosed = false;
 
     const closeLiveSession = () => {
@@ -96,10 +99,10 @@ export function attachLiveVoiceServer(server: http.Server) {
       grade: string;
       role: string;
     }) => {
-      if (!process.env.GEMINI_API_KEY) {
+      if (!getGeminiApiKey()) {
         safeSend(clientWs, {
           type: 'error',
-          error: 'Gemini API service is not configured on the server. Check Settings > Secrets.',
+          error: 'Gemini API service is not configured on the server.',
         });
         return;
       }
@@ -114,6 +117,7 @@ export function attachLiveVoiceServer(server: http.Server) {
       }
 
       const systemInstruction = buildVoiceSystemInstruction(opts);
+      const liveAi = getLiveAi();
 
       sessionPromise = liveAi.live.connect({
         model: LIVE_MODEL,

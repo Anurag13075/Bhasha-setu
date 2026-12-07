@@ -1,10 +1,11 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { getGeminiApiKey } from './env.ts';
 
 const PRIMARY_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = getGeminiApiKey();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
@@ -56,12 +57,16 @@ async function generateWithRetry(
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
-      const isTransient =
+      const isRetryable =
         msg.includes('503') ||
         msg.includes('UNAVAILABLE') ||
         msg.includes('overloaded') ||
-        msg.includes('TIMEOUT');
-      if (!isTransient) {
+        msg.includes('TIMEOUT') ||
+        msg.includes('404') ||
+        msg.includes('NOT_FOUND') ||
+        msg.includes('429') ||
+        msg.includes('RESOURCE_EXHAUSTED');
+      if (!isRetryable) {
         throw err;
       }
     }

@@ -1,21 +1,33 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { getGeminiApiKey } from './env.ts';
 
 const FAST_VOICE_CHAT_MODEL = 'gemini-3.1-flash-lite';
 const BACKUP_VOICE_CHAT_MODEL = 'gemini-4-hydrogen';
 const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 
-// Dedicated module-scope clients (TTS requires v1beta)
-const chatAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+function getChatAi(): GoogleGenAI {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
-const ttsAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+function getTtsAi(): GoogleGenAI {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -81,6 +93,7 @@ async function transcribeUserAudio(
   mimeType: string,
   language: string
 ): Promise<string> {
+  const chatAi = getChatAi();
   const cleanMime =
     mimeType && mimeType.startsWith('audio/') ? mimeType.split(';')[0] : 'audio/webm';
 
@@ -89,7 +102,7 @@ async function transcribeUserAudio(
       ? 'Transcribe this spoken audio accurately in the exact Indian language or English spoken. Return ONLY the transcript text with no commentary.'
       : `Transcribe this spoken audio accurately (likely in ${language}, Hindi, or English). Return ONLY the transcript text with no commentary.`;
 
-  const models = [TRANSCRIBE_MODEL, FAST_VOICE_CHAT_MODEL];
+  const models = [TRANSCRIBE_MODEL, FAST_VOICE_CHAT_MODEL, BACKUP_VOICE_CHAT_MODEL];
   let lastErr: unknown;
 
   for (const model of models) {
@@ -127,6 +140,7 @@ async function generateSpokenReply(params: {
   role: string;
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;
 }): Promise<string> {
+  const chatAi = getChatAi();
   const systemInstruction = buildSpokenTutorInstruction({
     language: params.language,
     grade: params.grade,
@@ -147,13 +161,15 @@ async function generateSpokenReply(params: {
 
   for (const model of models) {
     try {
+      const thinkingLevel =
+        model === FAST_VOICE_CHAT_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
       const resp = await withTimeout(
         chatAi.models.generateContent({
           model,
           contents,
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            thinkingConfig: { thinkingLevel },
           },
         }),
         14000,
@@ -180,6 +196,7 @@ async function synthesizeReplySpeech(
   const safeVoice = allowedVoices.has(voiceName) ? voiceName : 'Zephyr';
 
   try {
+    const ttsAi = getTtsAi();
     const resp = await withTimeout(
       ttsAi.models.generateContent({
         model: TTS_MODEL,
@@ -214,7 +231,7 @@ async function synthesizeReplySpeech(
 }
 
 export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnResponse> {
-  if (!process.env.GEMINI_API_KEY) {
+  if (!getGeminiApiKey()) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
 
