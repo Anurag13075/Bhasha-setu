@@ -12,7 +12,7 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
   if (!contentType.includes('application/json')) {
     if (!res.ok) {
       throw new Error(
-        `API endpoint returned status ${res.status}. Make sure the server API routes and GROQ_API_KEY are deployed.`
+        `API endpoint returned status ${res.status}. Make sure the server API routes and GROQ_API_KEY (or GROK_API_KEY) are deployed.`
       );
     }
     throw new Error('Server returned an unexpected non-JSON response.');

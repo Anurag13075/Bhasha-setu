@@ -16,10 +16,10 @@ import { handleVoiceTurn, synthesizeSpeech } from './voiceTurn.ts';
 function formatGroqError(err: unknown, fallbackPrefix: string): string {
   const message = err instanceof Error ? err.message : fallbackPrefix;
   if (message.includes('GROQ_API_KEY')) {
-    return 'Groq API key is missing on the server. Add GROQ_API_KEY in your environment variables and redeploy.';
+    return 'Groq API key is missing on the server. Add GROQ_API_KEY or GROK_API_KEY in your environment variables and redeploy.';
   }
   if (message.includes('401') || message.includes('403') || message.includes('invalid_api_key')) {
-    return 'The configured Groq API key was rejected. Please verify GROQ_API_KEY in your deployment environment variables.';
+    return 'The configured Groq API key was rejected. Please verify your GROQ_API_KEY or GROK_API_KEY value in your deployment environment variables.';
   }
   if (message.includes('429')) {
     return 'Groq API rate limit or quota was reached. Please wait a moment and try again.';
