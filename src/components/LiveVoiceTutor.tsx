@@ -91,7 +91,8 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
   const isOnline = useOnlineStatus();
   const {
     status,
-    engineMode,
+    isCallActive,
+    isUserSpeaking,
     error,
     isMuted,
     liveUserCaption,
@@ -100,11 +101,12 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     transcripts,
     inputLevelRef,
     outputLevelRef,
-    startVoiceInteraction,
-    stopRecorderAndSend,
-    disconnect,
+    startLiveCall,
+    endCall,
     toggleMute,
-    setMutedExplicit,
+    setVoiceMode,
+    beginHoldRecording,
+    endHoldAndSend,
     sendTextPrompt,
     updateSessionContext,
     clearTranscripts,
@@ -116,7 +118,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
       : 'Auto (Any Indian Language)'
   );
   const [selectedVoice, setSelectedVoice] = useState<string>('autumn');
-  const [talkMode, setTalkMode] = useState<'tap-or-live' | 'hold-to-talk'>('tap-or-live');
+  const [talkMode, setTalkMode] = useState<'hands-free' | 'hold-to-talk'>('hands-free');
   const [showCaptions, setShowCaptions] = useState(true);
   const [showTranscriptDrawer, setShowTranscriptDrawer] = useState(false);
   const [showSettingsSheet, setShowSettingsSheet] = useState(false);
@@ -126,6 +128,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
   const [isHoldingMic, setIsHoldingMic] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const autoStartedRef = useRef(false);
 
   const sessionOpts = {
     language: selectedLang,
@@ -134,24 +137,20 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     role: profile.role,
   };
 
-  const isLiveWsStreaming =
-    engineMode === 'live-ws' &&
-    (status === 'listening' || status === 'speaking' || status === 'muted');
-  const isTurnRecording = engineMode === 'voice-turn' && status === 'listening';
+  // Start the live hands-free conversation automatically the moment Voice Mode opens!
+  useEffect(() => {
+    if (!autoStartedRef.current && isOnline) {
+      autoStartedRef.current = true;
+      startLiveCall({ ...sessionOpts, mode: 'hands-free' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const triggerOrbOrMic = async () => {
     if (!isOnline) return;
-    if (isTurnRecording) {
-      stopRecorderAndSend();
-      return;
-    }
-    if (isLiveWsStreaming) {
-      toggleMute();
-      return;
-    }
-    await startVoiceInteraction({
+    await startLiveCall({
       ...sessionOpts,
-      autoStopOnSilence: true,
+      mode: talkMode,
     });
   };
 
@@ -163,14 +162,14 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
         else if (showTranscriptDrawer) setShowTranscriptDrawer(false);
         else if (showPromptsPopover) setShowPromptsPopover(false);
         else {
-          disconnect();
+          endCall();
           onClose();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [disconnect, onClose, showPromptsPopover, showSettingsSheet, showTranscriptDrawer]);
+  }, [endCall, onClose, showPromptsPopover, showSettingsSheet, showTranscriptDrawer]);
 
   const handleLanguageChange = (nextLang: string) => {
     setSelectedLang(nextLang);
@@ -188,11 +187,9 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     });
   };
 
-  const handleTalkModeChange = (mode: 'tap-or-live' | 'hold-to-talk') => {
+  const handleTalkModeChange = (mode: 'hands-free' | 'hold-to-talk') => {
     setTalkMode(mode);
-    if (isLiveWsStreaming) {
-      setMutedExplicit(mode === 'hold-to-talk');
-    }
+    setVoiceMode(mode);
   };
 
   const handleSendText = async (e?: React.FormEvent, override?: string) => {
@@ -207,24 +204,13 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
   const handleHoldPointerDown = async () => {
     if (talkMode !== 'hold-to-talk' || !isOnline) return;
     setIsHoldingMic(true);
-    if (isLiveWsStreaming) {
-      setMutedExplicit(false);
-      return;
-    }
-    await startVoiceInteraction({
-      ...sessionOpts,
-      autoStopOnSilence: false,
-    });
+    await beginHoldRecording(sessionOpts);
   };
 
   const handleHoldPointerUp = () => {
     if (talkMode !== 'hold-to-talk' || !isHoldingMic) return;
     setIsHoldingMic(false);
-    if (isLiveWsStreaming) {
-      setMutedExplicit(true);
-    } else {
-      stopRecorderAndSend();
-    }
+    endHoldAndSend();
   };
 
   const handleSaveTranscript = () => {
@@ -269,30 +255,32 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
   };
 
   const handleExit = () => {
-    disconnect();
+    endCall();
     onClose();
   };
 
   const statusLabel = (() => {
     if (!isOnline) return 'Offline · Connect to talk';
-    if (status === 'connecting') return 'Connecting to Groq Voice...';
-    if (status === 'thinking') return 'Thinking & preparing voice reply...';
+    if (status === 'connecting') return 'Starting live microphone...';
+    if (status === 'thinking') return 'Thinking...';
     if (status === 'speaking')
       return lastLatencyMs
-        ? `Speaking · ${(lastLatencyMs / 1000).toFixed(2)}s Groq`
-        : 'Speaking · Tap orb to ask next';
+        ? `Speaking · Speak to interrupt · ${(lastLatencyMs / 1000).toFixed(2)}s`
+        : 'Speaking · Just speak to interrupt';
     if (status === 'listening') {
       if (talkMode === 'hold-to-talk') return 'Listening while you hold...';
-      if (engineMode === 'voice-turn') return 'Listening... Tap orb when finished';
-      return 'Listening live... Speak naturally';
+      if (isUserSpeaking) return 'Hearing you... pause naturally when done';
+      return 'Listening live · Just start speaking';
     }
     if (status === 'muted') {
-      return talkMode === 'hold-to-talk' ? 'Hold orb or mic to speak' : 'Microphone muted · Tap to unmute';
+      return talkMode === 'hold-to-talk'
+        ? 'Hold orb or mic to speak'
+        : 'Mic muted · Tap mic to resume live call';
     }
-    if (status === 'error') return 'Tap the orb to try again, or type below';
+    if (status === 'error') return 'Tap the orb to resume live conversation';
     return talkMode === 'hold-to-talk'
       ? 'Hold the orb or mic to speak'
-      : 'Tap the orb to speak in any Indian language';
+      : 'Tap once to start live conversation';
   })();
 
   const activeCaption =
@@ -339,11 +327,16 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
           }}
           className="text-center px-4 py-1.5 rounded-full hover:bg-white/5 transition-colors max-w-[240px]"
         >
-          <p className="text-xs font-medium text-white/92 truncate">
-            {selectedLang === 'Auto (Any Indian Language)' ? 'Any Indian Language' : selectedLang}
+          <p className="text-xs font-medium text-white/92 truncate inline-flex items-center gap-1.5">
+            {isCallActive && !isMuted && (
+              <span className="w-2 h-2 rounded-full bg-[#4ADE80] animate-pulse shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {selectedLang === 'Auto (Any Indian Language)' ? 'Any Indian Language' : selectedLang}
+            </span>
           </p>
           <p className="text-[11px] text-white/50 truncate mt-0.5">
-            {selectedVoice} · {talkMode === 'tap-or-live' ? 'Tap to speak' : 'Hold to talk'}
+            {talkMode === 'hands-free' ? 'Live · Hands-free' : 'Hold to talk'} · {selectedVoice}
           </p>
         </button>
 
@@ -375,7 +368,13 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
           onPointerLeave={handleHoldPointerUp}
           disabled={!isOnline || status === 'thinking'}
           className="relative flex items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-white/70 active:scale-[0.985] transition-transform disabled:opacity-75"
-          aria-label={isTurnRecording ? 'Tap to send speech' : 'Tap to talk to Bhasha Setu'}
+          aria-label={
+            isUserSpeaking
+              ? 'Tap to send immediately'
+              : status === 'speaking'
+                ? 'Tap to interrupt and speak'
+                : 'Start or resume live voice conversation'
+          }
         >
           <VoiceOrbCanvas
             status={status}
@@ -493,40 +492,41 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
             )}
           </form>
 
-          {/* Circular Microphone Button */}
+          {/* Circular Microphone / Mute Button */}
           <button
             type="button"
             onClick={() => {
               if (talkMode === 'hold-to-talk') return;
-              triggerOrbOrMic();
+              if (isCallActive) toggleMute();
+              else triggerOrbOrMic();
             }}
             onPointerDown={handleHoldPointerDown}
             onPointerUp={handleHoldPointerUp}
             onPointerLeave={handleHoldPointerUp}
             disabled={!isOnline || status === 'thinking'}
             className={`w-[54px] h-[54px] rounded-full flex items-center justify-center shrink-0 transition-all disabled:opacity-40 ${
-              isTurnRecording
-                ? 'bg-[#6B9BFF] text-black shadow-[0_0_28px_rgba(107,155,255,0.55)]'
-                : isLiveWsStreaming && isMuted
+              isUserSpeaking
+                ? 'bg-[#6B9BFF] text-black shadow-[0_0_28px_rgba(107,155,255,0.65)]'
+                : isCallActive && isMuted
                   ? 'bg-[#2C2C2E] border border-[#E58D6E]/60 text-[#E58D6E]'
-                  : isLiveWsStreaming || status === 'speaking'
-                    ? 'bg-[#1C1C1E] border border-[#99BEFF] text-white shadow-[0_0_24px_rgba(128,174,255,0.35)]'
+                  : isCallActive
+                    ? 'bg-[#1C1C1E] border border-[#4ADE80]/70 text-white shadow-[0_0_22px_rgba(74,222,128,0.28)]'
                     : 'bg-[#1C1C1E] border border-white/15 text-white hover:bg-[#2C2C2E]'
             }`}
             aria-label={
-              isTurnRecording
-                ? 'Stop recording and send'
-                : talkMode === 'hold-to-talk'
-                  ? 'Hold to speak'
-                  : isMuted && isLiveWsStreaming
+              talkMode === 'hold-to-talk'
+                ? 'Hold to speak'
+                : !isCallActive
+                  ? 'Start live hands-free call'
+                  : isMuted
                     ? 'Unmute microphone'
-                    : 'Start speaking'
+                    : 'Mute microphone'
             }
           >
-            {isTurnRecording ? (
-              <Square className="w-4 h-4 fill-current" />
-            ) : isMuted && isLiveWsStreaming ? (
+            {isCallActive && isMuted ? (
               <MicOff className="w-5 h-5" />
+            ) : isUserSpeaking ? (
+              <Square className="w-4 h-4 fill-current" />
             ) : (
               <Mic className="w-5 h-5" />
             )}
@@ -685,14 +685,14 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
               <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-black border border-white/10">
                 <button
                   type="button"
-                  onClick={() => handleTalkModeChange('tap-or-live')}
+                  onClick={() => handleTalkModeChange('hands-free')}
                   className={`py-2.5 text-xs font-medium rounded-lg transition-colors min-h-[40px] ${
-                    talkMode === 'tap-or-live'
+                    talkMode === 'hands-free'
                       ? 'bg-white text-black'
                       : 'text-white/65 hover:text-white'
                   }`}
                 >
-                  Tap / Hands-Free
+                  Live Hands-Free
                 </button>
                 <button
                   type="button"

@@ -10,7 +10,6 @@ const TRANSCRIBE_MODEL = PRIMARY_MODELS.transcribe;
 const TTS_MODEL = PRIMARY_MODELS.tts;
 const ORPHEUS_VOICES = new Set(['autumn', 'diana', 'hannah', 'austin', 'daniel', 'troy']);
 
-// Map legacy voice names from older UI state gracefully
 const LEGACY_VOICE_MAP: Record<string, string> = {
   'Fritz-PlayAI': 'troy',
   'Arista-PlayAI': 'autumn',
@@ -27,6 +26,35 @@ function resolveOrpheusVoice(voiceName: string): string {
   const mapped = LEGACY_VOICE_MAP[voiceName];
   if (mapped && ORPHEUS_VOICES.has(mapped)) return mapped;
   return 'autumn';
+}
+
+const SILENCE_HALLUCINATIONS = new Set([
+  'thank you',
+  'thank you.',
+  'thanks for watching',
+  'thanks for watching.',
+  'thank you for watching',
+  'thank you for watching.',
+  'you',
+  'you.',
+  'bye',
+  'bye.',
+  'okay',
+  'ok',
+  'hmm',
+  'uh',
+  'um',
+  '...',
+  '.',
+]);
+
+function isLikelySilenceHallucination(text: string): boolean {
+  const cleaned = text.trim().toLowerCase();
+  if (!cleaned || cleaned.length < 2) return true;
+  if (SILENCE_HALLUCINATIONS.has(cleaned)) return true;
+  if (/^[\s.,!?…\-–—]+$/.test(cleaned)) return true;
+  if (/^(subtitles by|amara\.org|transcribed by)/i.test(cleaned)) return true;
+  return false;
 }
 
 async function fetchWithTimeout(
@@ -70,6 +98,7 @@ export interface VoiceTurnResponse {
   latencyMs: number;
   model: string;
   ttsUnavailable?: boolean;
+  ignoredSilence?: boolean;
 }
 
 const TRIBAL_LANGUAGES = new Set(['Ho', 'Mundari', 'Santhali', 'Bodo']);
@@ -82,22 +111,21 @@ function buildSpokenTutorInstruction(params: {
   const { language, grade, role } = params;
   const isTribal = TRIBAL_LANGUAGES.has(language);
 
-  const langRule =
-    language.startsWith('Auto')
-      ? 'Detect whichever Indian language, script, or Hinglish/Tanglish the learner used and reply naturally in that exact same language and script.'
-      : isTribal
-        ? `The learner speaks ${language} (a low-resource Indian/Munda language). Use well-attested everyday words (such as Johar, Singi, Da', Daru, Hasa) woven gently into crystal-clear everyday Hindi. Never fabricate unknown ${language} words.`
-        : `Reply warmly, clearly, and naturally in ${language} (using its natural script). If the learner explicitly speaks another Indian language, smoothly switch to match them.`;
+  const langRule = language.startsWith('Auto')
+    ? 'Detect whichever Indian language, script, or Hinglish/Tanglish the learner used and reply naturally in that exact same language and script.'
+    : isTribal
+      ? `The learner speaks ${language} (a low-resource Indian/Munda language). Use well-attested everyday words (such as Johar, Singi, Da', Daru, Hasa) woven gently into crystal-clear everyday Hindi. Never fabricate unknown ${language} words.`
+      : `Reply warmly, clearly, and naturally in ${language} (using its natural script). If the learner switches language, smoothly switch with them.`;
 
-  return `You are Bhasha Setu (भाषा सेतु), a blazingly fast, warm voice tutor for learners and teachers across India.
-Learner profile: Role = ${role}, Level = ${grade}.
+  return `You are Bhasha Setu (भाषा सेतु), a real-time conversational voice assistant and tutor for India.
+Profile: Role = ${role}, Level = ${grade}.
 Language rule: ${langRule}
 
-Rules for natural spoken replies:
-1. Keep every reply crisp and easy to listen to: 2 short natural sentences (25 to 55 words).
-2. Teach ANY subject clearly using vivid everyday Indian examples (monsoon clouds, sharing a roti, sal trees, cricket, village markets).
-3. NO markdown, NO asterisks, NO bullet lists, NO emojis, NO URLs. Pure spoken prose only.
-4. End with one brief friendly follow-up curiosity check.`;
+Strict live-conversation rules:
+1. Speak like a warm, natural human on a live call: 1 to 2 crisp spoken sentences (18 to 42 words max) so latency stays instant.
+2. Answer ANY question — science, math, coding, idioms, daily life, exam prep — with relatable Indian examples.
+3. NO markdown, NO asterisks, NO bullets, NO emojis, NO URLs. Pure natural spoken prose only.
+4. End briefly like a natural friend-teacher keeping the conversation flowing.`;
 }
 
 async function transcribeUserAudio(
@@ -122,6 +150,7 @@ async function transcribeUserAudio(
   );
   form.append('model', TRANSCRIBE_MODEL);
   form.append('response_format', 'json');
+  form.append('temperature', '0');
   if (!language.startsWith('Auto')) {
     form.append('prompt', `Speaker may be speaking ${language} or Indian English.`);
   }
@@ -133,7 +162,7 @@ async function transcribeUserAudio(
       headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
     },
-    12000,
+    11000,
     'Groq transcription'
   );
   const result = (await response.json().catch(() => ({}))) as {
@@ -145,11 +174,7 @@ async function transcribeUserAudio(
       result.error?.message || `Groq transcription returned status ${response.status}.`
     );
   }
-  const text = result.text?.trim();
-  if (!text) {
-    throw new Error('Could not hear speech clearly. Please speak a little closer to the mic.');
-  }
-  return text;
+  return (result.text ?? '').trim();
 }
 
 async function generateSpokenReply(params: {
@@ -166,26 +191,29 @@ async function generateSpokenReply(params: {
   });
 
   const historyLines = (params.history ?? [])
-    .slice(-4)
+    .slice(-6)
     .map((m) => `${m.role === 'user' ? 'Learner' : 'Bhasha Setu'}: ${m.text}`)
     .join('\n');
 
   const contents = historyLines
-    ? `Recent conversation:\n${historyLines}\n\nLearner now says: ${params.userText}`
+    ? `Live conversation so far:\n${historyLines}\n\nLearner just said: ${params.userText}`
     : params.userText;
 
-  // Use ultra-fast llama-3.1-8b-instant for English/Hindi speech; 70B Indic lane for other Indian scripts
+  // Non-Devanagari Indic scripts benefit from gpt-oss-120b; English/Hindi/Hinglish fly on gpt-oss-20b.
+  const hasRegionalScript = /[\u0980-\u0DFF\u0600-\u06FF]/.test(params.userText);
   const fastVoice =
-    params.language === 'English' ||
-    params.language === 'Hindi' ||
-    params.language === 'Hinglish';
+    !hasRegionalScript &&
+    (params.language === 'English' ||
+      params.language === 'Hindi' ||
+      params.language === 'Hinglish' ||
+      params.language.startsWith('Auto'));
 
   const { text, model } = await callGroqText({
     lane: fastVoice ? 'fast' : 'indic',
     system: systemInstruction,
     prompt: contents,
-    temperature: 0.4,
-    maxTokens: 700,
+    temperature: 0.45,
+    maxTokens: 600,
     timeoutMs: 12000,
   });
 
@@ -221,8 +249,6 @@ export async function synthesizeSpeech(
 }> {
   const speechLocale = detectIndicSpeechLocale(replyText);
 
-  // Groq Orpheus TTS is English-only (max 200 chars). Skip immediately for Indic scripts so
-  // responses stay instant and the browser speaks authentically in the exact Indian language!
   if (!isMostlyEnglishLatin(replyText)) {
     return {
       audioBase64: null,
@@ -256,7 +282,7 @@ export async function synthesizeSpeech(
         response_format: 'wav',
       }),
     },
-    10000,
+    9000,
     'Groq text-to-speech'
   );
 
@@ -285,8 +311,9 @@ export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnR
 
   const startedAt = Date.now();
   let userTranscript = (req.text ?? '').trim();
+  const isFromAudio = !userTranscript && Boolean(req.audioBase64);
 
-  if (!userTranscript && req.audioBase64) {
+  if (isFromAudio && req.audioBase64) {
     userTranscript = await transcribeUserAudio(
       req.audioBase64,
       req.mimeType || 'audio/webm',
@@ -294,10 +321,20 @@ export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnR
     );
   }
 
-  if (!userTranscript) {
-    throw new Error(
-      'Could not hear speech clearly. Please speak a little closer to your microphone.'
-    );
+  // Filter out silence/ambient hallucinations smoothly so hands-free mode keeps listening naturally.
+  if (!userTranscript || (isFromAudio && isLikelySilenceHallucination(userTranscript))) {
+    return {
+      userTranscript: '',
+      replyText: '',
+      audioBase64: null,
+      audioMimeType: 'audio/wav',
+      language: req.language,
+      speechLocale: 'en-IN',
+      latencyMs: Date.now() - startedAt,
+      model: TRANSCRIBE_MODEL,
+      ttsUnavailable: true,
+      ignoredSilence: true,
+    };
   }
 
   const reply = await generateSpokenReply({
@@ -310,7 +347,6 @@ export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnR
 
   const speechLocale = detectIndicSpeechLocale(reply.text, req.language);
 
-  // Never crash the voice turn if TTS is unavailable, English-only, or rate-limited.
   let audioBase64: string | null = null;
   let audioMimeType = 'audio/wav';
   let ttsUnavailable = true;
@@ -337,5 +373,6 @@ export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnR
     latencyMs: Date.now() - startedAt,
     model: reply.model,
     ttsUnavailable,
+    ignoredSilence: false,
   };
 }
