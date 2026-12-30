@@ -5,7 +5,7 @@ import {
 } from './env.ts';
 import { callGroqText, PRIMARY_MODELS } from './groqClient.ts';
 
-// whisper-large-v3 has dramatically better accuracy than turbo across Indian languages.
+// whisper-large-v3 delivers peak accuracy across ALL world & Indian languages.
 const TRANSCRIBE_MODEL = 'whisper-large-v3';
 const TTS_MODEL = PRIMARY_MODELS.tts;
 const ORPHEUS_VOICES = new Set(['autumn', 'diana', 'hannah', 'austin', 'daniel', 'troy']);
@@ -20,7 +20,6 @@ const LEGACY_VOICE_MAP: Record<string, string> = {
   Zephyr: 'autumn',
 };
 
-// Whisper-supported ISO 639-1 language codes for explicit accuracy boost
 const WHISPER_LANG_CODE: Record<string, string> = {
   English: 'en',
   Hindi: 'hi',
@@ -62,6 +61,8 @@ const SILENCE_HALLUCINATIONS = new Set([
   'bye.',
   '...',
   '.',
+  'धन्यवाद',
+  'धन्यवाद।',
 ]);
 
 function isLikelySilenceHallucination(text: string): boolean {
@@ -69,18 +70,20 @@ function isLikelySilenceHallucination(text: string): boolean {
   if (!cleaned || cleaned.length < 2) return true;
   if (SILENCE_HALLUCINATIONS.has(cleaned)) return true;
   if (/^[\s.,!?…\-–—]+$/.test(cleaned)) return true;
-  if (/^(subtitles by|amara\.org|transcribed by|thanks for watching)/i.test(cleaned)) return true;
+  if (/^(subtitles by|amara\.org|transcribed by|thanks for watching|mbc|www\.)/i.test(cleaned)) {
+    return true;
+  }
   return false;
 }
 
 const HINGLISH_HINT_RE =
-  /\b(kya|kyu|kyun|kaise|kaisa|kaisi|hai|hain|tha|thi|the|nahi|nhi|mera|meri|mere|mujhe|tum|aap|hum|yeh|ye|woh|wo|ka|ki|ke|ko|se|mein|me|par|pe|aur|ya|bhi|bahut|thoda|accha|achha|batao|bata|samjhao|sikhao|namaste|shukriya|barish|paani|dhoop|suraj|ped)\b/i;
+  /\b(kya|kyu|kyun|kaise|kaisa|kaisi|hai|hain|tha|thi|the|nahi|nhi|mera|meri|mere|mujhe|tum|aap|hum|yeh|ye|woh|wo|ka|ki|ke|ko|se|mein|me|par|pe|aur|ya|bhi|bahut|thoda|accha|achha|batao|bata|samjhao|sikhao|namaste|shukriya|barish|paani|dhoop|suraj|ped|karo|bhai|yaar|sunao)\b/i;
 
 function detectExplicitLanguageHint(userText: string, requestedLanguage: string): string {
-  if (!requestedLanguage.startsWith('Auto')) {
+  if (requestedLanguage && !requestedLanguage.startsWith('Auto')) {
     return requestedLanguage;
   }
-  if (/[\u0980-\u09FF]/.test(userText)) return 'Bengali/Assamese (mirror exact script)';
+  if (/[\u0980-\u09FF]/.test(userText)) return 'the exact language (Bengali or Assamese) used in the latest message';
   if (/[\u0B80-\u0BFF]/.test(userText)) return 'Tamil';
   if (/[\u0C00-\u0C7F]/.test(userText)) return 'Telugu';
   if (/[\u0A80-\u0AFF]/.test(userText)) return 'Gujarati';
@@ -88,11 +91,12 @@ function detectExplicitLanguageHint(userText: string, requestedLanguage: string)
   if (/[\u0D00-\u0D7F]/.test(userText)) return 'Malayalam';
   if (/[\u0A00-\u0A7F]/.test(userText)) return 'Punjabi';
   if (/[\u0B00-\u0B7F]/.test(userText)) return 'Odia';
-  if (/[\u0600-\u06FF]/.test(userText)) return 'Urdu (mirror exact script)';
-  if (/[\u0900-\u097F]/.test(userText)) return 'Hindi/Marathi/Nepali (mirror exact language used)';
-  if (HINGLISH_HINT_RE.test(userText)) return 'Hindi (Devanagari or Hinglish matching the user)';
-  if (isMostlyEnglishLatin(userText)) return 'English';
-  return 'the exact same language the user just spoke';
+  if (/[\u0600-\u06FF]/.test(userText)) return 'the exact language (Urdu, Arabic, Kashmiri, etc.) used in the latest message';
+  if (/[\u0900-\u097F]/.test(userText)) return 'the exact language (Hindi, Marathi, Nepali, Maithili, Bhojpuri, etc.) used in the latest message';
+  if (/[\u3040-\u30FF\u4E00-\u9FFF]/.test(userText)) return 'the exact East Asian language used in the latest message';
+  if (HINGLISH_HINT_RE.test(userText)) return 'Hindi or Hinglish matching the user';
+  // For Latin script, let the model mirror English, Spanish, French, Tanglish, etc. accurately!
+  return 'the EXACT same language the user just spoke in their latest message (even if earlier turns were in a different language)';
 }
 
 async function fetchWithTimeout(
@@ -152,17 +156,16 @@ function buildSpokenTutorInstruction(params: {
 
   const langRule = isTribal
     ? `Reply warmly in simple everyday Hindi woven with ONLY well-attested ${rawRequestedLanguage} words (such as Johar, Singi, Da', Daru, Hasa). Never invent fake ${rawRequestedLanguage} words.`
-    : `CRITICAL LANGUAGE RULE: Reply ONLY in ${targetLanguageHint}. Mirror the user's language accurately every single turn. Never switch to Hindi unless the user asked in Hindi/Hinglish or requested Hindi.`;
+    : `LANGUAGE RULE (TOP PRIORITY): Reply ONLY in ${targetLanguageHint}. You are completely multilingual — if the user speaks Hindi, answer in Hindi; English -> English; Tamil -> Tamil; Bengali -> Bengali; Telugu -> Telugu; Marathi -> Marathi; Spanish -> Spanish; Hinglish -> Hinglish/Hindi. Switch immediately whenever the user switches languages!`;
 
-  return `You are Bhasha Setu, a brilliant, warm, real-time conversational voice assistant (like ChatGPT Voice / Gemini Live) helping learners across India.
+  return `You are Bhasha Setu, a world-class, real-time continuous voice assistant (like ChatGPT Voice / Gemini Live).
 Profile: Role = ${role}, Level = ${grade}.
 ${langRule}
 
-Strict live-call rules:
-1. Be accurate, smart, and crystal-clear — answer directly with real facts (never hallucinate).
-2. Keep every spoken reply crisp and natural: 2 short spoken sentences (20 to 45 words max) so it sounds effortless on a live voice call.
-3. NO markdown, NO asterisks, NO bullets, NO emojis, NO URLs. Pure natural spoken prose only.
-4. Keep the conversation flowing naturally like a live voice assistant.`;
+Rules for natural live speech:
+1. Be accurate, smart, and genuinely helpful — answer directly with zero fluff.
+2. Keep replies crisp and conversational: 1 to 2 natural spoken sentences (15 to 40 words) so back-and-forth conversation feels effortless.
+3. NO markdown, NO asterisks, NO bullet points, NO emojis, NO URLs. Pure natural spoken prose only.`;
 }
 
 async function transcribeUserAudio(
@@ -175,10 +178,10 @@ async function transcribeUserAudio(
     throw new Error('GROQ_API_KEY is not configured on the server.');
   }
   const cleanMime =
-    mimeType && mimeType.startsWith('audio/') ? mimeType.split(';')[0] : 'audio/webm';
+    mimeType && mimeType.startsWith('audio/') ? mimeType.split(';')[0] : 'audio/wav';
 
   const bytes = Buffer.from(audioBase64, 'base64');
-  const extension = cleanMime.split('/')[1] || 'webm';
+  const extension = cleanMime === 'audio/wav' ? 'wav' : cleanMime.split('/')[1] || 'webm';
   const form = new FormData();
   form.append(
     'file',
@@ -189,11 +192,11 @@ async function transcribeUserAudio(
   form.append('response_format', 'json');
   form.append('temperature', '0');
 
-  const isoCode = WHISPER_LANG_CODE[language];
+  // ONLY lock Whisper's language when user explicitly picked one — in Auto mode, leave unset
+  // so Whisper v3 freely detects ANY language spoken at any time with maximum accuracy!
+  const isoCode = language && !language.startsWith('Auto') ? WHISPER_LANG_CODE[language] : '';
   if (isoCode) {
     form.append('language', isoCode);
-  } else if (!language.startsWith('Auto')) {
-    form.append('prompt', `Speech in ${language} or Indian English.`);
   }
 
   const response = await fetchWithTimeout(
@@ -239,13 +242,11 @@ async function generateSpokenReply(params: {
     .join('\n');
 
   const contents = historyLines
-    ? `Conversation so far:\n${historyLines}\n\nUser now says: ${params.userText}`
+    ? `Recent conversation (user may switch languages at any time):\n${historyLines}\n\nLatest user utterance (match THIS language): ${params.userText}`
     : params.userText;
 
-  // Always use gpt-oss-120b ('indic' lane) — live verified at ~390 ms on Groq with far higher
-  // factual accuracy and multilingual fidelity than 20B!
   const { text, model } = await callGroqText({
-    lane: 'indic',
+    lane: 'indic', // openai/gpt-oss-120b with reasoning_effort="low" — ~300-500ms live!
     system: systemInstruction,
     prompt: contents,
     temperature: 0.35,
@@ -352,7 +353,7 @@ export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnR
   if (isFromAudio && req.audioBase64) {
     userTranscript = await transcribeUserAudio(
       req.audioBase64,
-      req.mimeType || 'audio/webm',
+      req.mimeType || 'audio/wav',
       req.language
     );
   }
@@ -380,7 +381,7 @@ export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnR
     history: req.history,
   });
 
-  const speechLocale = detectIndicSpeechLocale(reply.text, req.language);
+  const speechLocale = detectIndicSpeechLocale(reply.text);
 
   let audioBase64: string | null = null;
   let audioMimeType = 'audio/wav';

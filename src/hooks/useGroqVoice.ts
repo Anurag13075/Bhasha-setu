@@ -26,6 +26,76 @@ export interface VoiceSessionConfig {
   role: string;
 }
 
+const TARGET_SAMPLE_RATE = 16000;
+const PRE_ROLL_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.55); // 550ms pre-speech roll so first syllable is NEVER clipped!
+const MAX_UTTERANCE_SAMPLES = TARGET_SAMPLE_RATE * 25; // 25s safety cap
+const MIN_SPEECH_MS = 220;
+const SILENCE_CUTOFF_MS = 900; // Snappy ChatGPT/Gemini-like turn handoff
+const BARGE_IN_HOLD_MS = 280;
+const POST_REPLY_GUARD_MS = 220;
+
+function downsampleTo16k(input: Float32Array, inputSampleRate: number): Float32Array {
+  if (inputSampleRate === TARGET_SAMPLE_RATE) return input;
+  const ratio = inputSampleRate / TARGET_SAMPLE_RATE;
+  const outLen = Math.max(1, Math.round(input.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let j = start; j < end; j++) {
+      sum += input[j];
+      count++;
+    }
+    out[i] = count > 0 ? sum / count : input[start] ?? 0;
+  }
+  return out;
+}
+
+/** Encodes 16kHz mono Float32 PCM directly to clean WAV base64 — Whisper's exact native format! */
+function encodePcm16WavBase64(chunks: Float32Array[]): string {
+  let totalSamples = 0;
+  for (const c of chunks) totalSamples += c.length;
+  const buffer = new ArrayBuffer(44 + totalSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + totalSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, TARGET_SAMPLE_RATE, true);
+  view.setUint32(28, TARGET_SAMPLE_RATE * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, totalSamples * 2, true);
+
+  let offset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      const s = Math.max(-1, Math.min(1, chunk[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
 function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
@@ -35,40 +105,12 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const commaIdx = result.indexOf(',');
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('Could not read recorded audio.'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function pickSupportedRecorderMime(): string {
-  if (typeof MediaRecorder === 'undefined') return '';
-  const candidates = [
-    'audio/webm;codecs=opus',
-    'audio/webm',
-    'audio/mp4',
-    'audio/ogg;codecs=opus',
-    'audio/ogg',
-  ];
-  for (const mime of candidates) {
-    if (MediaRecorder.isTypeSupported(mime)) return mime;
-  }
-  return '';
-}
-
-const SILENCE_CUTOFF_MS = 950;
-const MIN_SPEECH_MS = 180;
-const BARGE_IN_HOLD_MS = 260;
-const POST_REPLY_GUARD_MS = 200;
-const SILENT_RECORDER_RECYCLE_MS = 6000;
-
+/**
+ * Pure PCM 16kHz continuous hands-free voice agent hook.
+ * Zero MediaRecorder restarts, zero race conditions, zero re-tapping:
+ *   Always-open mic -> pre-roll ring buffer -> adaptive VAD -> instant WAV -> Groq Whisper v3 + 120B
+ *   -> speak with auto-detected locale -> auto-resumes listening (plus live barge-in interrupt!).
+ */
 export function useGroqVoice() {
   const [status, setStatus] = useState<VoiceSessionStatus>('idle');
   const [isCallActive, setIsCallActive] = useState(false);
@@ -83,50 +125,57 @@ export function useGroqVoice() {
   const [transcripts, setTranscripts] = useState<VoiceTranscriptEntry[]>([]);
 
   const configRef = useRef<VoiceSessionConfig>({
-    language: 'Auto (Any Indian Language)',
+    language: 'Auto (Any Language)',
     voiceName: 'autumn',
-    grade: 'Class 3',
+    grade: 'All levels',
     role: 'student',
   });
   const transcriptsRef = useRef<VoiceTranscriptEntry[]>([]);
+
+  // Audio graph refs (single open stream for entire live call!)
   const streamRef = useRef<MediaStream | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
   const outputCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
-  const recorderStartedAtRef = useRef<number>(0);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const zeroGainRef = useRef<GainNode | null>(null);
+
+  // Playback refs
   const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const htmlAudioRef = useRef<HTMLAudioElement | null>(null);
-  const activeAbortRef = useRef<AbortController | null>(null);
-
-  // Retain SpeechSynthesisUtterance in a ref so Chrome GC never drops onend mid-speech!
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const speechWatchdogRef = useRef<number | null>(null);
   const speechPollRef = useRef<number | null>(null);
-
-  const vadRafRef = useRef<number>(0);
+  const speechKeepAliveRef = useRef<number | null>(null);
   const outputMeterRafRef = useRef<number>(0);
+
+  // Active turn & network refs
+  const activeAbortRef = useRef<AbortController | null>(null);
   const resumeTimerRef = useRef<number | null>(null);
   const lastMeterUiUpdateRef = useRef<number>(0);
 
-  // Live call state machine refs (zero stale closures!)
+  // Pure state machine refs (zero stale closures)
   const liveActiveRef = useRef<boolean>(false);
   const modeRef = useRef<VoiceEngineMode>('hands-free');
   const statusRef = useRef<VoiceSessionStatus>('idle');
   const isMutedRef = useRef<boolean>(false);
-  const discardOnStopRef = useRef<boolean>(false);
-  const noiseFloorRef = useRef<number>(0.015);
-  const speechStartedAtRef = useRef<number>(0);
-  const lastVoiceAtRef = useRef<number>(0);
-  const bargeInStartRef = useRef<number>(0);
   const speakingDoneFiredRef = useRef<boolean>(false);
+
+  // Pure PCM VAD & capture buffers
+  const preRollRef = useRef<Float32Array[]>([]);
+  const preRollSamplesRef = useRef<number>(0);
+  const captureChunksRef = useRef<Float32Array[]>([]);
+  const captureSamplesRef = useRef<number>(0);
+  const isCapturingRef = useRef<boolean>(false);
+  const speechStartMsRef = useRef<number>(0);
+  const lastVoiceMsRef = useRef<number>(0);
+  const noiseFloorRef = useRef<number>(0.012);
+  const bargeInStartMsRef = useRef<number>(0);
+  const listenReadyAtMsRef = useRef<number>(0);
 
   const inputLevelRef = useRef<number>(0);
   const outputLevelRef = useRef<number>(0);
 
-  const beginListeningTurnRef = useRef<() => void>(() => {});
   const runVoiceTurnRef = useRef<
     (payload: { audioBase64?: string; mimeType?: string; text?: string }) => Promise<void>
   >(async () => {});
@@ -152,6 +201,15 @@ export function useGroqVoice() {
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ]);
+  }, []);
+
+  const resetCapture = useCallback(() => {
+    isCapturingRef.current = false;
+    captureChunksRef.current = [];
+    captureSamplesRef.current = 0;
+    speechStartMsRef.current = 0;
+    lastVoiceMsRef.current = 0;
+    setIsUserSpeaking(false);
   }, []);
 
   const ensureOutputContext = useCallback(() => {
@@ -191,6 +249,17 @@ export function useGroqVoice() {
     if (speechPollRef.current) {
       window.clearInterval(speechPollRef.current);
       speechPollRef.current = null;
+    }
+    if (speechKeepAliveRef.current) {
+      window.clearInterval(speechKeepAliveRef.current);
+      speechKeepAliveRef.current = null;
+    }
+  }, []);
+
+  const clearResumeTimer = useCallback(() => {
+    if (resumeTimerRef.current) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
     }
   }, []);
 
@@ -236,43 +305,169 @@ export function useGroqVoice() {
     }
   }, [clearSpeechTimers, stopOutputMeter]);
 
-  const clearResumeTimer = useCallback(() => {
-    if (resumeTimerRef.current) {
-      window.clearTimeout(resumeTimerRef.current);
-      resumeTimerRef.current = null;
-    }
-  }, []);
+  const enterListening = useCallback(
+    (guardMs = 0) => {
+      clearResumeTimer();
+      resetCapture();
+      preRollRef.current = [];
+      preRollSamplesRef.current = 0;
+      bargeInStartMsRef.current = 0;
 
-  const stopRecorder = useCallback((discard: boolean) => {
-    discardOnStopRef.current = discard;
-    const rec = mediaRecorderRef.current;
-    if (rec && rec.state === 'recording') {
-      try {
-        rec.stop();
-      } catch {
-        // Ignore
+      if (!liveActiveRef.current) {
+        setStatusSynced('idle');
+        return;
       }
-    }
-    setIsUserSpeaking(false);
-    speechStartedAtRef.current = 0;
-  }, []);
+      if (isMutedRef.current) {
+        setStatusSynced('muted');
+        return;
+      }
+      if (modeRef.current === 'hold-to-talk') {
+        setStatusSynced('muted');
+        return;
+      }
+      listenReadyAtMsRef.current = Date.now() + guardMs;
+      setStatusSynced('listening');
+    },
+    [clearResumeTimer, resetCapture, setStatusSynced]
+  );
 
-  const stopVadLoop = useCallback(() => {
-    if (vadRafRef.current) {
-      window.cancelAnimationFrame(vadRafRef.current);
-      vadRafRef.current = 0;
+  const flushCapturedUtterance = useCallback(() => {
+    if (!isCapturingRef.current || captureChunksRef.current.length === 0) {
+      resetCapture();
+      return;
     }
-    inputLevelRef.current = 0;
-    bargeInStartRef.current = 0;
-    setMicMeter(0);
-  }, []);
+    const chunks = captureChunksRef.current;
+    const total = captureSamplesRef.current;
+    resetCapture();
 
-  const ensureMicAndAnalyser = useCallback(async () => {
+    if (total < Math.round(TARGET_SAMPLE_RATE * 0.25)) {
+      return; // Too short to be real speech
+    }
+
+    const wavBase64 = encodePcm16WavBase64(chunks);
+    runVoiceTurnRef.current({ audioBase64: wavBase64, mimeType: 'audio/wav' });
+  }, [resetCapture]);
+
+  const handleAudioFrame = useCallback(
+    (pcm16k: Float32Array) => {
+      if (!liveActiveRef.current) return;
+
+      let sum = 0;
+      for (let i = 0; i < pcm16k.length; i++) {
+        sum += pcm16k[i] * pcm16k[i];
+      }
+      const rms = Math.min(1, Math.sqrt(sum / pcm16k.length) * 5.2);
+      inputLevelRef.current = inputLevelRef.current * 0.4 + rms * 0.6;
+
+      const now = Date.now();
+      if (now - lastMeterUiUpdateRef.current > 75) {
+        lastMeterUiUpdateRef.current = now;
+        setMicMeter(isMutedRef.current ? 0 : inputLevelRef.current);
+      }
+
+      if (isMutedRef.current) return;
+
+      const curStatus = statusRef.current;
+
+      // Hold-to-talk capture mode
+      if (modeRef.current === 'hold-to-talk') {
+        if (isCapturingRef.current) {
+          captureChunksRef.current.push(pcm16k);
+          captureSamplesRef.current += pcm16k.length;
+          if (captureSamplesRef.current >= MAX_UTTERANCE_SAMPLES) {
+            flushCapturedUtterance();
+          }
+        }
+        return;
+      }
+
+      // Live hands-free barge-in: talk while AI is speaking to interrupt naturally!
+      if (curStatus === 'speaking') {
+        const bargeThreshold = Math.max(0.24, noiseFloorRef.current * 6.0);
+        if (rms > bargeThreshold) {
+          if (bargeInStartMsRef.current === 0) {
+            bargeInStartMsRef.current = now;
+          } else if (now - bargeInStartMsRef.current >= BARGE_IN_HOLD_MS) {
+            bargeInStartMsRef.current = 0;
+            stopAllPlayback();
+            setStatusSynced('listening');
+            listenReadyAtMsRef.current = 0;
+            isCapturingRef.current = true;
+            speechStartMsRef.current = now;
+            lastVoiceMsRef.current = now;
+            captureChunksRef.current = [...preRollRef.current, pcm16k];
+            captureSamplesRef.current = preRollSamplesRef.current + pcm16k.length;
+            setIsUserSpeaking(true);
+          }
+        } else {
+          bargeInStartMsRef.current = 0;
+        }
+        return;
+      }
+
+      if (curStatus !== 'listening') return;
+      if (now < listenReadyAtMsRef.current) return;
+
+      // Keep rolling 550ms pre-roll ring buffer so first syllable is NEVER clipped
+      preRollRef.current.push(pcm16k);
+      preRollSamplesRef.current += pcm16k.length;
+      while (preRollSamplesRef.current > PRE_ROLL_SAMPLES && preRollRef.current.length > 1) {
+        const dropped = preRollRef.current.shift()!;
+        preRollSamplesRef.current -= dropped.length;
+      }
+
+      // Adaptive noise floor (strictly capped low so normal speech ALWAYS triggers!)
+      if (!isCapturingRef.current) {
+        noiseFloorRef.current = Math.max(
+          0.008,
+          Math.min(0.032, noiseFloorRef.current * 0.96 + rms * 0.04)
+        );
+      }
+
+      const speechThreshold = Math.max(0.036, noiseFloorRef.current * 2.6);
+
+      if (!isCapturingRef.current) {
+        if (rms > speechThreshold) {
+          if (speechStartMsRef.current === 0) {
+            speechStartMsRef.current = now;
+          }
+          if (now - speechStartMsRef.current >= 90) {
+            isCapturingRef.current = true;
+            lastVoiceMsRef.current = now;
+            captureChunksRef.current = [...preRollRef.current];
+            captureSamplesRef.current = preRollSamplesRef.current;
+            setIsUserSpeaking(true);
+          }
+        } else {
+          speechStartMsRef.current = 0;
+        }
+      } else {
+        captureChunksRef.current.push(pcm16k);
+        captureSamplesRef.current += pcm16k.length;
+
+        if (rms > speechThreshold * 0.78) {
+          lastVoiceMsRef.current = now;
+        }
+
+        const spokeMs = lastVoiceMsRef.current - speechStartMsRef.current;
+        const silenceMs = now - lastVoiceMsRef.current;
+
+        if (captureSamplesRef.current >= MAX_UTTERANCE_SAMPLES) {
+          flushCapturedUtterance();
+        } else if (spokeMs >= MIN_SPEECH_MS && silenceMs >= SILENCE_CUTOFF_MS) {
+          flushCapturedUtterance();
+        } else if (spokeMs < MIN_SPEECH_MS && silenceMs >= 650) {
+          resetCapture();
+        }
+      }
+    },
+    [flushCapturedUtterance, resetCapture, setStatusSynced, stopAllPlayback]
+  );
+
+  const ensurePcmPipeline = useCallback(async () => {
     if (!streamRef.current || !streamRef.current.active) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error(
-          'Microphone capture is unavailable in this browser. Type below to chat.'
-        );
+        throw new Error('Microphone access is unavailable in this browser.');
       }
       streamRef.current = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -290,227 +485,34 @@ export function useGroqVoice() {
     if (!inputCtxRef.current || inputCtxRef.current.state === 'closed') {
       inputCtxRef.current = new AudioCtx();
     }
-    if (inputCtxRef.current.state === 'suspended') {
-      await inputCtxRef.current.resume().catch(() => {});
+    const ctx = inputCtxRef.current;
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
     }
 
-    if (!analyserRef.current) {
-      const source = inputCtxRef.current.createMediaStreamSource(streamRef.current);
-      const analyser = inputCtxRef.current.createAnalyser();
-      analyser.fftSize = 512;
-      source.connect(analyser);
+    if (!processorRef.current) {
+      const source = ctx.createMediaStreamSource(streamRef.current);
+      // 4096 samples (~85ms @ 48kHz) — ultra-smooth CPU & responsive VAD
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+
+      processor.onaudioprocess = (ev) => {
+        if (!liveActiveRef.current) return;
+        const raw = ev.inputBuffer.getChannelData(0);
+        const down = downsampleTo16k(raw, ctx.sampleRate);
+        handleAudioFrame(down);
+      };
+
+      source.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+
       sourceNodeRef.current = source;
-      analyserRef.current = analyser;
+      processorRef.current = processor;
+      zeroGainRef.current = silentGain;
     }
-
-    return { stream: streamRef.current, analyser: analyserRef.current };
-  }, []);
-
-  const scheduleAutoResumeListening = useCallback(
-    (delayMs = POST_REPLY_GUARD_MS) => {
-      clearResumeTimer();
-      if (!liveActiveRef.current || isMutedRef.current || modeRef.current !== 'hands-free') {
-        if (liveActiveRef.current && isMutedRef.current) {
-          setStatusSynced('muted');
-        } else if (!liveActiveRef.current) {
-          setStatusSynced('idle');
-        }
-        return;
-      }
-      resumeTimerRef.current = window.setTimeout(() => {
-        resumeTimerRef.current = null;
-        if (liveActiveRef.current && !isMutedRef.current && modeRef.current === 'hands-free') {
-          beginListeningTurnRef.current();
-        }
-      }, delayMs);
-    },
-    [clearResumeTimer, setStatusSynced]
-  );
-
-  // Continuous mic monitor: live meter + adaptive VAD + recorder recycle + barge-in interrupt!
-  const startVadLoop = useCallback(() => {
-    stopVadLoop();
-    const analyser = analyserRef.current;
-    if (!analyser) return;
-    const buf = new Uint8Array(analyser.fftSize);
-
-    const tick = () => {
-      if (!liveActiveRef.current || !analyserRef.current) return;
-      if (inputCtxRef.current?.state === 'suspended') {
-        inputCtxRef.current.resume().catch(() => {});
-      }
-
-      analyserRef.current.getByteTimeDomainData(buf);
-      let sum = 0;
-      for (let i = 0; i < buf.length; i++) {
-        const v = (buf[i] - 128) / 128;
-        sum += v * v;
-      }
-      const rms = Math.min(1, Math.sqrt(sum / buf.length) * 4.5);
-      inputLevelRef.current = inputLevelRef.current * 0.42 + rms * 0.58;
-
-      const now = Date.now();
-      if (now - lastMeterUiUpdateRef.current > 80) {
-        lastMeterUiUpdateRef.current = now;
-        setMicMeter(isMutedRef.current ? 0 : inputLevelRef.current);
-      }
-
-      const currentStatus = statusRef.current;
-
-      // Adapt ambient noise floor gently while quiet
-      if (currentStatus === 'listening' && speechStartedAtRef.current === 0) {
-        noiseFloorRef.current = Math.max(
-          0.01,
-          Math.min(0.055, noiseFloorRef.current * 0.94 + rms * 0.06)
-        );
-      }
-
-      if (!isMutedRef.current && modeRef.current === 'hands-free') {
-        if (currentStatus === 'listening' && mediaRecorderRef.current?.state === 'recording') {
-          const speechThreshold = Math.max(0.042, noiseFloorRef.current * 2.5);
-          if (rms > speechThreshold) {
-            if (speechStartedAtRef.current === 0) {
-              speechStartedAtRef.current = now;
-            }
-            lastVoiceAtRef.current = now;
-            if (now - speechStartedAtRef.current >= 100) {
-              setIsUserSpeaking(true);
-            }
-          } else if (speechStartedAtRef.current > 0) {
-            const spokeDuration = lastVoiceAtRef.current - speechStartedAtRef.current;
-            const silenceDuration = now - lastVoiceAtRef.current;
-            if (spokeDuration >= MIN_SPEECH_MS && silenceDuration >= SILENCE_CUTOFF_MS) {
-              stopRecorder(false);
-            } else if (spokeDuration < MIN_SPEECH_MS && silenceDuration >= 500) {
-              speechStartedAtRef.current = 0;
-              setIsUserSpeaking(false);
-            }
-          } else if (now - recorderStartedAtRef.current > SILENT_RECORDER_RECYCLE_MS) {
-            // Recycle empty silent clips cleanly so uploads stay tiny & snappy!
-            discardOnStopRef.current = true;
-            try {
-              mediaRecorderRef.current.stop();
-            } catch {
-              // Ignore
-            }
-            beginListeningTurnRef.current();
-          }
-        }
-
-        // Real hands-free barge-in: talk over the AI to interrupt immediately!
-        if (currentStatus === 'speaking') {
-          const bargeThreshold = Math.max(0.22, noiseFloorRef.current * 5.2);
-          if (rms > bargeThreshold) {
-            if (bargeInStartRef.current === 0) {
-              bargeInStartRef.current = now;
-            } else if (now - bargeInStartRef.current >= BARGE_IN_HOLD_MS) {
-              bargeInStartRef.current = 0;
-              stopAllPlayback();
-              beginListeningTurnRef.current();
-            }
-          } else {
-            bargeInStartRef.current = 0;
-          }
-        }
-      }
-
-      vadRafRef.current = window.requestAnimationFrame(tick);
-    };
-
-    vadRafRef.current = window.requestAnimationFrame(tick);
-  }, [stopAllPlayback, stopRecorder, stopVadLoop]);
-
-  const beginListeningTurn = useCallback(() => {
-    clearResumeTimer();
-    stopAllPlayback();
-    setError(null);
-
-    const stream = streamRef.current;
-    if (!stream || !stream.active || isMutedRef.current) {
-      setStatusSynced(isMutedRef.current ? 'muted' : 'idle');
-      return;
-    }
-
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      discardOnStopRef.current = true;
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        // Ignore
-      }
-    }
-
-    try {
-      const mimeType = pickSupportedRecorderMime();
-      const recOptions: MediaRecorderOptions = mimeType
-        ? { mimeType, audioBitsPerSecond: 32000 }
-        : { audioBitsPerSecond: 32000 };
-      const recorder = new MediaRecorder(stream, recOptions);
-
-      recordedChunksRef.current = [];
-      discardOnStopRef.current = false;
-      speechStartedAtRef.current = 0;
-      lastVoiceAtRef.current = 0;
-      recorderStartedAtRef.current = Date.now();
-      setIsUserSpeaking(false);
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordedChunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = async () => {
-        const shouldDiscard = discardOnStopRef.current;
-        discardOnStopRef.current = false;
-        const chunks = recordedChunksRef.current;
-        recordedChunksRef.current = [];
-        if (mediaRecorderRef.current === recorder) {
-          mediaRecorderRef.current = null;
-        }
-        setIsUserSpeaking(false);
-        speechStartedAtRef.current = 0;
-
-        if (shouldDiscard || !liveActiveRef.current) {
-          return;
-        }
-
-        if (chunks.length === 0) {
-          scheduleAutoResumeListening(120);
-          return;
-        }
-
-        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
-        const blob = new Blob(chunks, { type: finalMime });
-        if (blob.size < 1100) {
-          scheduleAutoResumeListening(120);
-          return;
-        }
-
-        try {
-          const audioBase64 = await blobToBase64(blob);
-          await runVoiceTurnRef.current({ audioBase64, mimeType: finalMime });
-        } catch (err) {
-          setError(err instanceof Error ? err.message : 'Could not process audio.');
-          scheduleAutoResumeListening(1200);
-        }
-      };
-
-      recorder.start(160);
-      setStatusSynced('listening');
-      if (!vadRafRef.current) {
-        startVadLoop();
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start microphone.');
-      scheduleAutoResumeListening(1200);
-    }
-  }, [clearResumeTimer, scheduleAutoResumeListening, setStatusSynced, startVadLoop, stopAllPlayback]);
-
-  useEffect(() => {
-    beginListeningTurnRef.current = beginListeningTurn;
-  }, [beginListeningTurn]);
+  }, [handleAudioFrame]);
 
   const playReplyAndResume = useCallback(
     async (
@@ -528,7 +530,7 @@ export function useGroqVoice() {
         clearSpeechTimers();
         stopOutputMeter();
         utteranceRef.current = null;
-        scheduleAutoResumeListening(POST_REPLY_GUARD_MS);
+        enterListening(POST_REPLY_GUARD_MS);
       };
 
       if (!fallbackText && !base64Audio) {
@@ -538,10 +540,9 @@ export function useGroqVoice() {
 
       if (!base64Audio) {
         if (typeof window !== 'undefined' && 'speechSynthesis' in window && fallbackText) {
-          const locale =
-            speechLocale || detectScriptLocale(fallbackText, configRef.current.language);
+          const locale = speechLocale || detectScriptLocale(fallbackText);
           setStatusSynced('speaking');
-          bargeInStartRef.current = 0;
+          bargeInStartMsRef.current = 0;
 
           const pulse = () => {
             if (speakingDoneFiredRef.current) return;
@@ -557,7 +558,6 @@ export function useGroqVoice() {
             // Ignore
           }
 
-          // Store utterance in ref so Chrome V8 GC NEVER destroys onend mid-speech!
           const utter = new SpeechSynthesisUtterance(fallbackText);
           utter.lang = locale;
           const voice = pickBestIndianVoice(locale);
@@ -566,11 +566,21 @@ export function useGroqVoice() {
           utter.onerror = finishSpeaking;
           utteranceRef.current = utter;
 
-          // Safety watchdog: if Chrome drops onend, guarantee transition back to listening!
-          const estimatedMs = Math.min(22000, Math.max(4500, fallbackText.length * 115));
+          // Keep Chrome speechSynthesis alive for longer sentences
+          speechKeepAliveRef.current = window.setInterval(() => {
+            if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
+              try {
+                window.speechSynthesis.resume();
+              } catch {
+                // Ignore
+              }
+            }
+          }, 7000);
+
+          // Bulletproof watchdog — NEVER lets the agent stall in 'speaking'
+          const estimatedMs = Math.min(20000, Math.max(4000, fallbackText.length * 105));
           speechWatchdogRef.current = window.setTimeout(finishSpeaking, estimatedMs);
 
-          // Also poll speechSynthesis.speaking after startup in case end event was missed
           const startedAt = Date.now();
           let sawSpeaking = false;
           speechPollRef.current = window.setInterval(() => {
@@ -581,10 +591,10 @@ export function useGroqVoice() {
             const active = window.speechSynthesis.speaking;
             if (active) {
               sawSpeaking = true;
-            } else if (sawSpeaking || Date.now() - startedAt > 2500) {
+            } else if (sawSpeaking || Date.now() - startedAt > 2400) {
               finishSpeaking();
             }
-          }, 350);
+          }, 300);
 
           window.speechSynthesis.speak(utter);
           return;
@@ -624,11 +634,10 @@ export function useGroqVoice() {
         };
 
         activeSourceRef.current = source;
-        bargeInStartRef.current = 0;
+        bargeInStartMsRef.current = 0;
         setStatusSynced('speaking');
         outputMeterRafRef.current = window.requestAnimationFrame(tickOutput);
 
-        // Watchdog in case WebAudio onended is delayed on backgrounded tab
         speechWatchdogRef.current = window.setTimeout(
           () => {
             if (activeSourceRef.current === source) {
@@ -650,7 +659,7 @@ export function useGroqVoice() {
         try {
           const audio = new Audio(`data:${mimeType || 'audio/wav'};base64,${base64Audio}`);
           htmlAudioRef.current = audio;
-          bargeInStartRef.current = 0;
+          bargeInStartMsRef.current = 0;
           setStatusSynced('speaking');
           const pulse = () => {
             if (htmlAudioRef.current !== audio) return;
@@ -672,14 +681,7 @@ export function useGroqVoice() {
         }
       }
     },
-    [
-      clearSpeechTimers,
-      ensureOutputContext,
-      scheduleAutoResumeListening,
-      setStatusSynced,
-      stopAllPlayback,
-      stopOutputMeter,
-    ]
+    [clearSpeechTimers, enterListening, ensureOutputContext, setStatusSynced, stopAllPlayback, stopOutputMeter]
   );
 
   const runVoiceTurn = useCallback(
@@ -731,7 +733,7 @@ export function useGroqVoice() {
         }
 
         if (data.ignoredSilence) {
-          scheduleAutoResumeListening(80);
+          enterListening(60);
           return;
         }
 
@@ -758,17 +760,20 @@ export function useGroqVoice() {
         );
       } catch (err) {
         if (controller.signal.aborted) return;
-        const msg = err instanceof Error ? err.message : 'Network hiccup — listening again...';
+        const msg = err instanceof Error ? err.message : 'Network hiccup — still listening...';
         setError(msg);
-        // Auto-recover into live listening instead of stalling the call!
-        scheduleAutoResumeListening(1600);
+        clearResumeTimer();
+        resumeTimerRef.current = window.setTimeout(() => {
+          resumeTimerRef.current = null;
+          enterListening(100);
+        }, 1400);
       } finally {
         if (activeAbortRef.current === controller) {
           activeAbortRef.current = null;
         }
       }
     },
-    [appendTranscript, playReplyAndResume, scheduleAutoResumeListening, setStatusSynced]
+    [appendTranscript, clearResumeTimer, enterListening, playReplyAndResume, setStatusSynced]
   );
 
   useEffect(() => {
@@ -783,10 +788,18 @@ export function useGroqVoice() {
     clearResumeTimer();
     activeAbortRef.current?.abort();
     activeAbortRef.current = null;
-    stopRecorder(true);
-    stopVadLoop();
+    resetCapture();
     stopAllPlayback();
 
+    if (processorRef.current) {
+      processorRef.current.onaudioprocess = null;
+      try {
+        processorRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      processorRef.current = null;
+    }
     if (sourceNodeRef.current) {
       try {
         sourceNodeRef.current.disconnect();
@@ -795,8 +808,14 @@ export function useGroqVoice() {
       }
       sourceNodeRef.current = null;
     }
-    analyserRef.current = null;
-
+    if (zeroGainRef.current) {
+      try {
+        zeroGainRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      zeroGainRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -805,8 +824,9 @@ export function useGroqVoice() {
       inputCtxRef.current.close().catch(() => {});
       inputCtxRef.current = null;
     }
+    setMicMeter(0);
     setStatusSynced('idle');
-  }, [clearResumeTimer, setStatusSynced, stopAllPlayback, stopRecorder, stopVadLoop]);
+  }, [clearResumeTimer, resetCapture, setStatusSynced, stopAllPlayback]);
 
   const startLiveCall = useCallback(
     async (opts: VoiceSessionConfig & { mode?: VoiceEngineMode }) => {
@@ -826,42 +846,30 @@ export function useGroqVoice() {
 
       if (statusRef.current === 'speaking') {
         stopAllPlayback();
-        if (liveActiveRef.current && !isMutedRef.current) {
-          beginListeningTurn();
-          return;
-        }
+        enterListening(60);
+        return;
       }
 
-      if (
-        liveActiveRef.current &&
-        statusRef.current === 'listening' &&
-        mediaRecorderRef.current?.state === 'recording' &&
-        speechStartedAtRef.current > 0
-      ) {
-        stopRecorder(false);
+      if (liveActiveRef.current && isCapturingRef.current) {
+        flushCapturedUtterance();
         return;
       }
 
       if (liveActiveRef.current && isMutedRef.current) {
         isMutedRef.current = false;
         setIsMuted(false);
-        beginListeningTurn();
+        enterListening(0);
         return;
       }
 
       try {
         setStatusSynced('connecting');
-        await ensureMicAndAnalyser();
         liveActiveRef.current = true;
+        await ensurePcmPipeline();
         setIsCallActive(true);
         isMutedRef.current = false;
         setIsMuted(false);
-        startVadLoop();
-        if (modeRef.current === 'hands-free') {
-          beginListeningTurn();
-        } else {
-          setStatusSynced('muted');
-        }
+        enterListening(0);
       } catch (err) {
         liveActiveRef.current = false;
         setIsCallActive(false);
@@ -876,13 +884,12 @@ export function useGroqVoice() {
       }
     },
     [
-      beginListeningTurn,
-      ensureMicAndAnalyser,
       ensureOutputContext,
+      ensurePcmPipeline,
+      enterListening,
+      flushCapturedUtterance,
       setStatusSynced,
-      startVadLoop,
       stopAllPlayback,
-      stopRecorder,
       unlockAudio,
     ]
   );
@@ -893,16 +900,16 @@ export function useGroqVoice() {
       isMutedRef.current = false;
       setIsMuted(false);
       unlockAudio();
-      beginListeningTurn();
+      enterListening(0);
     } else {
       isMutedRef.current = true;
       setIsMuted(true);
       clearResumeTimer();
-      stopRecorder(true);
+      resetCapture();
       stopAllPlayback();
       setStatusSynced('muted');
     }
-  }, [beginListeningTurn, clearResumeTimer, setStatusSynced, stopAllPlayback, stopRecorder, unlockAudio]);
+  }, [clearResumeTimer, enterListening, resetCapture, setStatusSynced, stopAllPlayback, unlockAudio]);
 
   const setVoiceMode = useCallback(
     (nextMode: VoiceEngineMode) => {
@@ -910,17 +917,17 @@ export function useGroqVoice() {
       if (!liveActiveRef.current) return;
       if (nextMode === 'hold-to-talk') {
         clearResumeTimer();
-        stopRecorder(true);
+        resetCapture();
         isMutedRef.current = true;
         setIsMuted(true);
         setStatusSynced('muted');
       } else {
         isMutedRef.current = false;
         setIsMuted(false);
-        beginListeningTurn();
+        enterListening(0);
       }
     },
-    [beginListeningTurn, clearResumeTimer, setStatusSynced, stopRecorder]
+    [clearResumeTimer, enterListening, resetCapture, setStatusSynced]
   );
 
   const beginHoldRecording = useCallback(
@@ -931,11 +938,11 @@ export function useGroqVoice() {
       unlockAudio();
       if (!liveActiveRef.current) {
         try {
-          await ensureMicAndAnalyser();
           liveActiveRef.current = true;
+          await ensurePcmPipeline();
           setIsCallActive(true);
-          startVadLoop();
         } catch (err) {
+          liveActiveRef.current = false;
           setError(err instanceof Error ? err.message : 'Could not access microphone.');
           setStatusSynced('error');
           return;
@@ -943,16 +950,21 @@ export function useGroqVoice() {
       }
       isMutedRef.current = false;
       setIsMuted(false);
-      beginListeningTurn();
+      stopAllPlayback();
+      captureChunksRef.current = [];
+      captureSamplesRef.current = 0;
+      isCapturingRef.current = true;
+      setIsUserSpeaking(true);
+      setStatusSynced('listening');
     },
-    [beginListeningTurn, ensureMicAndAnalyser, ensureOutputContext, setStatusSynced, startVadLoop, unlockAudio]
+    [ensureOutputContext, ensurePcmPipeline, setStatusSynced, stopAllPlayback, unlockAudio]
   );
 
   const endHoldAndSend = useCallback(() => {
-    if (mediaRecorderRef.current?.state === 'recording') {
-      stopRecorder(false);
+    if (isCapturingRef.current) {
+      flushCapturedUtterance();
     }
-  }, [stopRecorder]);
+  }, [flushCapturedUtterance]);
 
   const sendTextPrompt = useCallback(
     async (text: string, opts: VoiceSessionConfig) => {
@@ -962,11 +974,11 @@ export function useGroqVoice() {
       ensureOutputContext();
       unlockAudio();
       clearResumeTimer();
-      stopRecorder(true);
+      resetCapture();
       stopAllPlayback();
       await runVoiceTurn({ text: clean });
     },
-    [clearResumeTimer, ensureOutputContext, runVoiceTurn, stopAllPlayback, stopRecorder, unlockAudio]
+    [clearResumeTimer, ensureOutputContext, resetCapture, runVoiceTurn, stopAllPlayback, unlockAudio]
   );
 
   const updateSessionContext = useCallback((opts: VoiceSessionConfig) => {

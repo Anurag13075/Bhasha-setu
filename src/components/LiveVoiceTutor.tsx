@@ -29,7 +29,7 @@ interface LiveVoiceTutorProps {
 }
 
 const INDIAN_VOICE_LANGUAGES = [
-  { id: 'Auto (Any Indian Language)', label: 'Auto-Detect', native: 'Any Indian Language' },
+  { id: 'Auto (Any Language)', label: 'Auto-Detect (Recommended)', native: 'Any Language · Switch Anytime' },
   { id: 'Hindi', label: 'Hindi', native: 'हिन्दी' },
   { id: 'Hinglish', label: 'Hinglish', native: 'Roman Hindi' },
   { id: 'English', label: 'English', native: 'Indian English' },
@@ -83,7 +83,6 @@ const QUICK_PROMPTS = [
 
 export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
   profile,
-  initialLanguage,
   onClose,
   onSaveLesson,
   onShareCard,
@@ -114,11 +113,8 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     clearTranscripts,
   } = useGroqVoice();
 
-  const [selectedLang, setSelectedLang] = useState<string>(
-    initialLanguage && initialLanguage !== 'English'
-      ? initialLanguage
-      : 'Auto (Any Indian Language)'
-  );
+  // Always default to Auto (Any Language) so users can speak ANY language & switch freely mid-call!
+  const [selectedLang, setSelectedLang] = useState<string>('Auto (Any Language)');
   const [selectedVoice, setSelectedVoice] = useState<string>('autumn');
   const [talkMode, setTalkMode] = useState<'hands-free' | 'hold-to-talk'>('hands-free');
   const [showCaptions, setShowCaptions] = useState(true);
@@ -335,7 +331,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
               <span className="w-2 h-2 rounded-full bg-[#4ADE80] animate-pulse shrink-0" aria-hidden="true" />
             )}
             <span>
-              {selectedLang === 'Auto (Any Indian Language)' ? 'Any Indian Language' : selectedLang}
+              {selectedLang.startsWith('Auto') ? 'Any Language · Auto' : selectedLang}
             </span>
           </p>
           <p className="text-[11px] text-white/50 truncate mt-0.5">
