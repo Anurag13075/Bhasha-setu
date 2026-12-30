@@ -2,18 +2,20 @@ import { getGroqApiKey } from './env.ts';
 
 export type GroqLane = 'fast' | 'indic';
 
-// Ordered model fallback chains — automatically skips deprecated/rate-limited models.
+// Ordered model fallback chains — leads with fastest active models on Groq (gpt-oss),
+// automatically skipping deprecated, unavailable, or rate-limited models.
 const LANE_MODELS: Record<GroqLane, string[]> = {
   fast: [
-    'llama-3.1-8b-instant',
-    'llama-3.3-70b-versatile',
     'openai/gpt-oss-20b',
+    'llama-3.1-8b-instant',
+    'openai/gpt-oss-120b',
+    'llama-3.3-70b-versatile',
   ],
   indic: [
-    'llama-3.3-70b-versatile',
     'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
     'qwen/qwen3-32b',
-    'llama-3.1-8b-instant',
+    'llama-3.3-70b-versatile',
   ],
 };
 
@@ -42,6 +44,7 @@ function isAuthError(status: number, message: string): boolean {
 function shouldRetryNextModel(status: number, message: string): boolean {
   const m = message.toLowerCase();
   return (
+    status === 400 ||
     status === 404 ||
     status === 429 ||
     status >= 500 ||
@@ -71,6 +74,15 @@ function extractJsonObject(raw: string): Record<string, unknown> {
     }
     throw new Error('Groq returned invalid JSON.');
   }
+}
+
+function buildModelExtras(model: string): Record<string, unknown> {
+  // gpt-oss models emit internal reasoning tokens; setting reasoning_effort="low"
+  // cuts latency dramatically AND prevents hidden thoughts from crowding out JSON output.
+  if (model.startsWith('openai/gpt-oss-')) {
+    return { reasoning_effort: 'low' };
+  }
+  return {};
 }
 
 async function fetchWithTimeout(
@@ -128,10 +140,11 @@ export async function callGroqJson<T = Record<string, unknown>>(params: {
             ],
             response_format: { type: 'json_object' },
             temperature: params.temperature ?? 0.25,
-            max_tokens: params.maxTokens ?? 1400,
+            max_tokens: params.maxTokens ?? 2400,
+            ...buildModelExtras(model),
           }),
         },
-        params.timeoutMs ?? 15000,
+        params.timeoutMs ?? 18000,
         `Groq (${model})`
       );
 
@@ -206,7 +219,8 @@ export async function callGroqText(params: {
               { role: 'user', content: params.prompt },
             ],
             temperature: params.temperature ?? 0.35,
-            max_tokens: params.maxTokens ?? 260,
+            max_tokens: params.maxTokens ?? 700,
+            ...buildModelExtras(model),
           }),
         },
         params.timeoutMs ?? 12000,

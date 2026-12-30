@@ -80,7 +80,7 @@ Text: """${payload.text}"""
     system,
     prompt,
     temperature: 0.15,
-    maxTokens: 700,
+    maxTokens: 1600,
     timeoutMs: 14000,
   });
 
@@ -145,8 +145,8 @@ Level: ${payload.grade}`;
     system,
     prompt,
     temperature: 0.3,
-    maxTokens: 1100,
-    timeoutMs: 16000,
+    maxTokens: 2600,
+    timeoutMs: 18000,
   });
 
   if (involvesTribal && (!data.verificationNote || String(data.verificationNote).trim().length < 8)) {
@@ -208,7 +208,7 @@ Rules:
 - misconceptionTrap: #1 mistake Indian students actually make on this concept + the clear fix.
 - oralCheckQuestion: 1 fast question a teacher can ask out loud right now + expected answer.
 
-Return ONLY valid JSON with exact keys:
+Return ONLY valid JSON — EVERY single field below MUST be populated and non-empty (no markdown ** in strings):
 {"detectedLanguage":"","conceptTitle":"","literalMachineTranslation":"","whyLiteralFails":"","classroomBridge":"","phoneticGuide":"","culturalAnalogy":{"region":"","title":"","story":"","connection":""},"registers":{"homeVoice":"","classroomVoice":"","examVoice":""},"bridgeSteps":[{"motherTongueTerm":"","phonetic":"","linkTermHi":"","academicTermEn":"","note":"","needsVerification":false}],"misconceptionTrap":{"wrongIdea":"","correction":""},"oralCheckQuestion":{"question":"","expectedAnswer":""},"confidence":"high|medium|low","linguisticWarning":""}`;
 
   const prompt = `Transform this into a Concept Prism 5-lens bridge:
@@ -221,9 +221,9 @@ Learner Level: ${payload.grade}`;
     lane: useFastLane ? 'fast' : 'indic',
     system,
     prompt,
-    temperature: 0.35,
-    maxTokens: 1450,
-    timeoutMs: 18000,
+    temperature: 0.3,
+    maxTokens: 3500,
+    timeoutMs: 22000,
   });
 
   if (involvesTribal) {
@@ -241,35 +241,40 @@ Learner Level: ${payload.grade}`;
   const trap = (data.misconceptionTrap as Record<string, unknown>) || {};
   const oral = (data.oralCheckQuestion as Record<string, unknown>) || {};
 
+  const cleanText = (v: unknown) =>
+    String(v || '')
+      .replace(/\*\*/g, '')
+      .trim();
+
   return {
-    detectedLanguage: String(data.detectedLanguage || payload.targetLanguage),
-    conceptTitle: String(data.conceptTitle || payload.input.slice(0, 60)),
-    literalMachineTranslation: String(data.literalMachineTranslation || ''),
-    whyLiteralFails: String(data.whyLiteralFails || ''),
-    classroomBridge: String(data.classroomBridge || ''),
-    phoneticGuide: String(data.phoneticGuide || ''),
+    detectedLanguage: cleanText(data.detectedLanguage || payload.targetLanguage),
+    conceptTitle: cleanText(data.conceptTitle || payload.input.slice(0, 60)),
+    literalMachineTranslation: cleanText(data.literalMachineTranslation),
+    whyLiteralFails: cleanText(data.whyLiteralFails),
+    classroomBridge: cleanText(data.classroomBridge),
+    phoneticGuide: cleanText(data.phoneticGuide),
     culturalAnalogy: {
-      region: String(analogy.region || payload.regionContext),
-      title: String(analogy.title || ''),
-      story: String(analogy.story || ''),
-      connection: String(analogy.connection || ''),
+      region: cleanText(analogy.region || payload.regionContext),
+      title: cleanText(analogy.title),
+      story: cleanText(analogy.story),
+      connection: cleanText(analogy.connection),
     },
     registers: {
-      homeVoice: String(registers.homeVoice || ''),
-      classroomVoice: String(registers.classroomVoice || ''),
-      examVoice: String(registers.examVoice || ''),
+      homeVoice: cleanText(registers.homeVoice),
+      classroomVoice: cleanText(registers.classroomVoice),
+      examVoice: cleanText(registers.examVoice),
     },
     bridgeSteps: Array.isArray(data.bridgeSteps) ? data.bridgeSteps.slice(0, 4) : [],
     misconceptionTrap: {
-      wrongIdea: String(trap.wrongIdea || ''),
-      correction: String(trap.correction || ''),
+      wrongIdea: cleanText(trap.wrongIdea),
+      correction: cleanText(trap.correction),
     },
     oralCheckQuestion: {
-      question: String(oral.question || ''),
-      expectedAnswer: String(oral.expectedAnswer || ''),
+      question: cleanText(oral.question),
+      expectedAnswer: cleanText(oral.expectedAnswer),
     },
     confidence: String(data.confidence || (involvesTribal ? 'medium' : 'high')),
-    linguisticWarning: String(data.linguisticWarning || ''),
+    linguisticWarning: cleanText(data.linguisticWarning),
     latencyMs,
     model,
   };
@@ -299,8 +304,8 @@ Student Language: ${payload.studentLanguage}`;
     system,
     prompt,
     temperature: 0.3,
-    maxTokens: 1700,
-    timeoutMs: 20000,
+    maxTokens: 3500,
+    timeoutMs: 22000,
   });
 
   if (

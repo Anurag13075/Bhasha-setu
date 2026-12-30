@@ -185,7 +185,7 @@ async function generateSpokenReply(params: {
     system: systemInstruction,
     prompt: contents,
     temperature: 0.4,
-    maxTokens: 180,
+    maxTokens: 700,
     timeoutMs: 12000,
   });
 
