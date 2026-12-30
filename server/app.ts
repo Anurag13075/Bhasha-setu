@@ -10,6 +10,7 @@ import {
   askBhashaTutor,
   generateConceptPrism,
   generateEducationalContent,
+  generateVisualLesson,
   translateClassroomTurn,
 } from './groq.ts';
 import { PRIMARY_MODELS } from './groqClient.ts';
@@ -134,6 +135,26 @@ export function createApiApp(): express.Express {
     } catch (err: unknown) {
       const formatted = formatGroqError(err, 'Could not synthesize speech');
       console.error('[/api/speech] Error:', formatted);
+      return res.status(500).json({ error: formatted });
+    }
+  });
+
+  // Visual Lesson Studio — Playable Slides, Interactive Mind Map & Quiz Game
+  app.post('/api/visual-lesson', async (req, res) => {
+    try {
+      const { topic, language, grade } = req.body ?? {};
+      if (!topic || typeof topic !== 'string' || !topic.trim()) {
+        return res.status(400).json({ error: 'Please enter any topic to build a visual lesson.' });
+      }
+      const result = await generateVisualLesson({
+        topic: topic.trim().slice(0, 300),
+        language: String(language || 'Auto (Any Language)'),
+        grade: String(grade || 'Class 8'),
+      });
+      return res.json(result);
+    } catch (err: unknown) {
+      const formatted = formatGroqError(err, 'Could not build visual lesson');
+      console.error('[/api/visual-lesson] Error:', formatted);
       return res.status(500).json({ error: formatted });
     }
   });

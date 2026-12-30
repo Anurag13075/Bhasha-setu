@@ -6,6 +6,7 @@ import type {
   LanguageName,
   TranslationResult,
   TutorStructuredReply,
+  VisualLessonResult,
 } from '../types';
 
 async function parseJsonResponse<T>(res: Response): Promise<T> {
@@ -38,6 +39,19 @@ export async function checkApiHealth(): Promise<{
 }> {
   const res = await fetch('/api/health');
   return parseJsonResponse(res);
+}
+
+export async function requestVisualLesson(params: {
+  topic: string;
+  language: string;
+  grade: string;
+}): Promise<VisualLessonResult> {
+  const res = await fetch('/api/visual-lesson', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse<VisualLessonResult>(res);
 }
 
 export async function requestConceptPrism(params: {

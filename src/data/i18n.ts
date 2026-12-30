@@ -55,6 +55,7 @@ export interface UIStrings {
   signUp: string;
   signOut: string;
   navHome: string;
+  navVisualLesson: string;
   navPrism: string;
   navTutor: string;
   navClassroom: string;
@@ -93,6 +94,7 @@ const EN: UIStrings = {
   signUp: 'Sign up',
   signOut: 'Sign out',
   navHome: 'Home',
+  navVisualLesson: 'Visual Lesson',
   navPrism: 'Concept Prism',
   navTutor: 'AI Tutor',
   navClassroom: 'Live Classroom',
@@ -133,6 +135,7 @@ const TRANSLATIONS: Partial<Record<AppLanguage, Partial<UIStrings>>> = {
     signUp: 'साइन अप',
     signOut: 'लॉग आउट',
     navHome: 'होम',
+    navVisualLesson: 'विज़ुअल पाठ',
     navPrism: 'सेतु प्रिज्म',
     navTutor: 'एआई ट्यूटर',
     navClassroom: 'लाइव कक्षा',

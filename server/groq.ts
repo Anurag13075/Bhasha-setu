@@ -30,6 +30,12 @@ export interface ConceptPrismPayload {
   grade: string;
 }
 
+export interface VisualLessonPayload {
+  topic: string;
+  language: string;
+  grade: string;
+}
+
 const LOW_RESOURCE_LANGUAGES = new Set([
   'Ho',
   'Mundari',
@@ -325,6 +331,95 @@ Student Language: ${payload.studentLanguage}`;
     teacherTips: Array.isArray(data.teacherTips) ? data.teacherTips : [],
     whatsappSummary: String(data.whatsappSummary || ''),
     verificationDisclaimer: String(data.verificationDisclaimer || ''),
+    latencyMs,
+    model,
+  };
+}
+
+export async function generateVisualLesson(payload: VisualLessonPayload) {
+  const isAuto = !payload.language || payload.language.startsWith('Auto');
+  const langRule = isAuto
+    ? 'Detect the language/script of the topic (English, Hindi, Hinglish, Tamil, Bengali, Telugu, Marathi, Haryanvi, Bhojpuri, etc.) and write EVERY slide, mindMap node, narration, and quiz in THAT EXACT language and script.'
+    : `Write EVERY slide, mindMap node, narration, and quiz naturally in ${payload.language} using its authentic script.`;
+
+  const system = `You are Bhasha Setu's Visual Lesson Studio — you turn ANY topic into a playable, animated 4-slide mini-lesson, interactive 4-node mind map, and 3-question quiz game.
+${langRule}
+Level: ${payload.grade}.
+
+Rules:
+- Keep every field super punchy, visual, and scannable (zero long paragraphs!).
+- slides: EXACTLY 4 slides progressing like a great video explainer (Hook -> How It Works -> Real Indian Example -> Big Takeaway).
+  * iconKey must be ONE of: "sparkles", "sun", "droplets", "zap", "globe", "leaf", "compass", "flame", "brain", "trophy".
+  * bigToken: 1 to 3 bold hero words or a crisp stat (e.g. "100°C", "3 Steps", "Action = Reaction").
+  * body: 1 to 2 crisp sentences (max 28 words).
+  * narration: natural spoken line to read aloud for that slide.
+- mindMap: 1 short center label + EXACTLY 4 clickable branch nodes (label: 2-3 words, sublabel: 1-2 words, detail: 1 crisp sentence).
+- quiz: EXACTLY 3 fun multiple-choice questions with 4 short options, 0-based correctIndex, and 1-sentence explanation.
+- NO markdown (** or #) inside any string.
+Return ONLY valid JSON:
+{"detectedLanguage":"","title":"","subtitle":"","slides":[{"tag":"","headline":"","bigToken":"","body":"","indianExample":"","iconKey":"sun","narration":""}],"mindMap":{"center":"","nodes":[{"id":"n1","label":"","sublabel":"","detail":""}]},"quiz":[{"question":"","options":["","","",""],"correctIndex":0,"explanation":""}]}`;
+
+  const prompt = `Create a visual interactive lesson for:
+Topic: """${payload.topic}"""
+Language: ${payload.language}
+Level: ${payload.grade}`;
+
+  const { data, model, latencyMs } = await callGroqJson<Record<string, unknown>>({
+    lane: 'indic',
+    system,
+    prompt,
+    temperature: 0.3,
+    maxTokens: 3200,
+    timeoutMs: 20000,
+  });
+
+  const clean = (v: unknown) =>
+    String(v ?? '')
+      .replace(/\*\*/g, '')
+      .trim();
+
+  const rawSlides = Array.isArray(data.slides) ? data.slides.slice(0, 4) : [];
+  const rawMap = (data.mindMap as Record<string, unknown>) || {};
+  const rawNodes = Array.isArray(rawMap.nodes) ? rawMap.nodes.slice(0, 4) : [];
+  const rawQuiz = Array.isArray(data.quiz) ? data.quiz.slice(0, 3) : [];
+
+  return {
+    detectedLanguage: clean(data.detectedLanguage || payload.language),
+    title: clean(data.title || payload.topic),
+    subtitle: clean(data.subtitle),
+    slides: rawSlides.map((s) => {
+      const slide = (s as Record<string, unknown>) || {};
+      return {
+        tag: clean(slide.tag || 'STEP'),
+        headline: clean(slide.headline),
+        bigToken: clean(slide.bigToken),
+        body: clean(slide.body),
+        indianExample: clean(slide.indianExample),
+        iconKey: clean(slide.iconKey || 'sparkles'),
+        narration: clean(slide.narration || slide.body),
+      };
+    }),
+    mindMap: {
+      center: clean(rawMap.center || data.title || payload.topic),
+      nodes: rawNodes.map((n, i) => {
+        const node = (n as Record<string, unknown>) || {};
+        return {
+          id: clean(node.id || `n${i + 1}`),
+          label: clean(node.label),
+          sublabel: clean(node.sublabel),
+          detail: clean(node.detail),
+        };
+      }),
+    },
+    quiz: rawQuiz.map((q) => {
+      const item = (q as Record<string, unknown>) || {};
+      return {
+        question: clean(item.question),
+        options: Array.isArray(item.options) ? item.options.slice(0, 4).map(clean) : [],
+        correctIndex: Math.max(0, Math.min(3, Number(item.correctIndex) || 0)),
+        explanation: clean(item.explanation),
+      };
+    }),
     latencyMs,
     model,
   };

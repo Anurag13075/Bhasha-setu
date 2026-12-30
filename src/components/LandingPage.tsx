@@ -8,6 +8,7 @@ import {
   GraduationCap,
   MessageCircle,
   Mic,
+  Play,
   Sparkles,
   WifiOff,
 } from 'lucide-react';
@@ -128,10 +129,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
             <button
               type="button"
-              onClick={() => onJumpToRoute('prism')}
+              onClick={() => onJumpToRoute('visual-lesson')}
               className="hover:text-[#B85D3B] text-[#B85D3B] font-semibold transition-colors whitespace-nowrap"
             >
-              Concept Prism
+              Visual Lesson
             </button>
             <a href="#languages" className="hover:text-[#174D38] transition-colors whitespace-nowrap">
               Languages
@@ -241,11 +242,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onJumpToRoute('prism')}
+                  onClick={() => onJumpToRoute('visual-lesson')}
                   className="inline-flex items-center gap-2 rounded-full border border-[#B85D3B]/40 bg-[#FBF1EC] px-5 py-3.5 text-sm font-medium text-[#B85D3B] hover:bg-[#F5E4DC] transition-all min-h-[48px] whitespace-nowrap"
                 >
-                  <Sparkles className="w-4 h-4" aria-hidden="true" />
-                  <span>Concept Prism · Not Google Translate</span>
+                  <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+                  <span>Try Visual Lesson Player</span>
                 </button>
               </div>
 

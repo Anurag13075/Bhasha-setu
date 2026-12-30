@@ -41,6 +41,7 @@ export type AppRoute =
   | 'landing'
   | 'onboarding'
   | 'home'
+  | 'visual-lesson'
   | 'prism'
   | 'tutor'
   | 'classroom'
@@ -166,6 +167,44 @@ export interface ConceptPrismResult {
   };
   confidence: 'high' | 'medium' | 'low' | string;
   linguisticWarning: string;
+  latencyMs?: number;
+  model?: string;
+}
+
+export interface VisualLessonSlide {
+  tag: string;
+  headline: string;
+  bigToken: string;
+  body: string;
+  indianExample: string;
+  iconKey: string;
+  narration: string;
+}
+
+export interface VisualLessonMapNode {
+  id: string;
+  label: string;
+  sublabel: string;
+  detail: string;
+}
+
+export interface VisualLessonQuizItem {
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface VisualLessonResult {
+  detectedLanguage: string;
+  title: string;
+  subtitle: string;
+  slides: VisualLessonSlide[];
+  mindMap: {
+    center: string;
+    nodes: VisualLessonMapNode[];
+  };
+  quiz: VisualLessonQuizItem[];
   latencyMs?: number;
   model?: string;
 }

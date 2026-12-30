@@ -15,6 +15,7 @@ import { SettingsView } from './components/SettingsView';
 import { StudentDashboard } from './components/StudentDashboard';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import { TranslationStudio } from './components/TranslationStudio';
+import { VisualLessonStudio } from './components/VisualLessonStudio';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import { STARTER_OFFLINE_LESSONS } from './data/languages';
 import { updateAccountProfile } from './services/api';
@@ -345,6 +346,14 @@ export default function App() {
               onShareCard={setShareCard}
             />
           ))}
+
+        {activeRoute === 'visual-lesson' && (
+          <VisualLessonStudio
+            profile={profile}
+            onSaveLesson={handleSaveLesson}
+            onShareCard={setShareCard}
+          />
+        )}
 
         {activeRoute === 'prism' && (
           <ConceptPrism
