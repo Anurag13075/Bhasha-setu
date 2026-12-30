@@ -75,10 +75,23 @@ const VOICE_PERSONAS = [
 
 const QUICK_PROMPTS = [
   'Teach me photosynthesis in simple Hindi',
+  'Talk to me in Haryanvi',
   'Explain fractions with a roti example',
-  'Why does monsoon rain happen?',
   'Teach me how gravity works in Tamil',
   'Tell me a short science story in Bengali',
+];
+
+const QUICK_LANG_CHIPS = [
+  { id: 'Auto (Any Language)', label: 'Auto' },
+  { id: 'Hindi', label: 'हिन्दी' },
+  { id: 'English', label: 'English' },
+  { id: 'Haryanvi', label: 'हरियाणवी' },
+  { id: 'Bhojpuri', label: 'भोजपुरी' },
+  { id: 'Bengali', label: 'বাংলা' },
+  { id: 'Tamil', label: 'தமிழ்' },
+  { id: 'Telugu', label: 'తెలుగు' },
+  { id: 'Marathi', label: 'मराठी' },
+  { id: 'Punjabi', label: 'ਪੰਜਾਬੀ' },
 ];
 
 export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
@@ -90,6 +103,8 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
   const isOnline = useOnlineStatus();
   const {
     status,
+    sttEngine,
+    hasNativeStt,
     isCallActive,
     isUserSpeaking,
     micMeter,
@@ -107,6 +122,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     unlockAudio,
     toggleMute,
     setVoiceMode,
+    setSttEngine,
     beginHoldRecording,
     endHoldAndSend,
     sendTextPrompt,
@@ -340,7 +356,8 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
             </span>
           </p>
           <p className="text-[11px] text-white/50 truncate mt-0.5">
-            {talkMode === 'hands-free' ? 'Live · Hands-free' : 'Hold to talk'} · {selectedVoice}
+            {sttEngine === 'turbo-live' ? 'Turbo Live' : 'Whisper v3'} ·{' '}
+            {talkMode === 'hands-free' ? 'Hands-free' : 'Hold to talk'}
           </p>
         </button>
 
@@ -441,8 +458,28 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
         </div>
       </main>
 
-      {/* Bottom Dock — Voice tutor controls */}
+      {/* Bottom Dock — Quick Language Switch + Voice Controls */}
       <footer className="relative z-20 px-4 sm:px-6 pb-5 sm:pb-7 pt-2 pb-safe">
+        {/* 1-Tap Quick Language / Dialect Bar */}
+        <div className="mx-auto max-w-lg mb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {QUICK_LANG_CHIPS.map((chip) => {
+            const active = selectedLang === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => handleLanguageChange(chip.id)}
+                className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition-all ${
+                  active
+                    ? 'bg-white text-black'
+                    : 'bg-white/8 text-white/70 hover:bg-white/15 hover:text-white border border-white/10'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
         <AnimatePresence>
           {showPromptsPopover && (
             <motion.div
@@ -699,6 +736,40 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
               >
                 <X className="w-5 h-5" />
               </button>
+            </div>
+
+            {/* Voice Recognition Engine */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-white/60">Speech Engine</p>
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-black border border-white/10">
+                <button
+                  type="button"
+                  disabled={!hasNativeStt}
+                  onClick={() => setSttEngine('turbo-live')}
+                  className={`py-2.5 text-xs font-medium rounded-lg transition-colors min-h-[40px] disabled:opacity-40 ${
+                    sttEngine === 'turbo-live'
+                      ? 'bg-white text-black'
+                      : 'text-white/65 hover:text-white'
+                  }`}
+                >
+                  Turbo Live (Fastest)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSttEngine('whisper')}
+                  className={`py-2.5 text-xs font-medium rounded-lg transition-colors min-h-[40px] ${
+                    sttEngine === 'whisper'
+                      ? 'bg-white text-black'
+                      : 'text-white/65 hover:text-white'
+                  }`}
+                >
+                  Whisper v3 (Audio)
+                </button>
+              </div>
+              <p className="text-[11px] text-white/45 leading-relaxed">
+                Turbo Live streams your words instantaneously (~0.5s replies, zero hallucinations).
+                Use Whisper v3 on Firefox/Safari or for raw multi-script audio detection.
+              </p>
             </div>
 
             {/* Interaction Mode */}

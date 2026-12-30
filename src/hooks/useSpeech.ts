@@ -76,20 +76,49 @@ function isPlainEnglishText(text: string): boolean {
   return latinCount / letters.length >= 0.85;
 }
 
-/** Picks the best matching installed browser voice for an Indian locale. */
+function scoreVoiceQuality(voice: SpeechSynthesisVoice, target: string, base: string): number {
+  const lang = voice.lang.toLowerCase();
+  const name = voice.name.toLowerCase();
+  let score = 0;
+
+  if (lang === target) score += 100;
+  else if (lang.startsWith(`${base}-`)) score += 80;
+  else if (lang === base) score += 70;
+  else if (base === 'en' && lang.startsWith('en-')) score += 45;
+  else if (lang.startsWith('hi-')) score += 20;
+  else return -1;
+
+  // Strongly prefer natural neural voices over robotic legacy SAPI5 desktop voices!
+  if (name.includes('natural')) score += 60;
+  if (name.includes('neural')) score += 55;
+  if (name.includes('online')) score += 40;
+  if (name.includes('google')) score += 45;
+  if (name.includes('wavenet') || name.includes('premium') || name.includes('enhanced')) score += 35;
+  if (name.includes('microsoft') && !name.includes('natural') && !name.includes('online')) {
+    score -= 25;
+  }
+  if (name.includes('desktop') || name.includes('espeak')) score -= 30;
+  return score;
+}
+
+/** Picks the highest-quality natural/neural browser voice for the given locale. */
 export function pickBestIndianVoice(locale: string): SpeechSynthesisVoice | undefined {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return undefined;
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return undefined;
   const target = locale.toLowerCase();
   const base = target.split('-')[0];
-  return (
-    voices.find((v) => v.lang.toLowerCase() === target) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith(`${base}-`)) ||
-    voices.find((v) => v.lang.toLowerCase() === base) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith('en-in')) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith('hi-'))
-  );
+
+  let best: SpeechSynthesisVoice | undefined;
+  let bestScore = -1;
+  for (const v of voices) {
+    const s = scoreVoiceQuality(v, target, base);
+    if (s > bestScore) {
+      bestScore = s;
+      best = v;
+    }
+  }
+  return best;
 }
 
 export function useBrowserSpeech(speechRate = 0.95) {
