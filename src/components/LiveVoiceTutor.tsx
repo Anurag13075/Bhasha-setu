@@ -98,6 +98,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     liveUserCaption,
     liveAiCaption,
     lastLatencyMs,
+    detectedActiveLang,
     transcripts,
     inputLevelRef,
     outputLevelRef,
@@ -331,7 +332,11 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
               <span className="w-2 h-2 rounded-full bg-[#4ADE80] animate-pulse shrink-0" aria-hidden="true" />
             )}
             <span>
-              {selectedLang.startsWith('Auto') ? 'Any Language · Auto' : selectedLang}
+              {selectedLang.startsWith('Auto')
+                ? detectedActiveLang && detectedActiveLang !== 'Auto'
+                  ? `Auto · ${detectedActiveLang}`
+                  : 'Any Language · Auto'
+                : selectedLang}
             </span>
           </p>
           <p className="text-[11px] text-white/50 truncate mt-0.5">

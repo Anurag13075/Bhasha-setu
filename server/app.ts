@@ -99,11 +99,13 @@ export function createApiApp(): express.Express {
       }
       const result = await handleVoiceTurn({
         audioBase64: typeof audioBase64 === 'string' ? audioBase64 : undefined,
-        mimeType: typeof mimeType === 'string' ? mimeType : 'audio/webm',
+        mimeType: typeof mimeType === 'string' ? mimeType : 'audio/wav',
         text: typeof text === 'string' ? text.trim().slice(0, 1000) : undefined,
-        language: String(language || 'Auto (Any Indian Language)'),
+        language: String(language || 'Auto (Any Language)'),
+        activeLanguage:
+          typeof req.body?.activeLanguage === 'string' ? req.body.activeLanguage : undefined,
         voiceName: String(voiceName || 'autumn'),
-        grade: String(grade || 'Class 3'),
+        grade: String(grade || 'All levels'),
         role: String(role || 'student'),
         history: Array.isArray(history) ? history.slice(-6) : [],
       });

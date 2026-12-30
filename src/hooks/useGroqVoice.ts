@@ -27,12 +27,12 @@ export interface VoiceSessionConfig {
 }
 
 const TARGET_SAMPLE_RATE = 16000;
-const PRE_ROLL_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.55); // 550ms pre-speech roll so first syllable is NEVER clipped!
-const MAX_UTTERANCE_SAMPLES = TARGET_SAMPLE_RATE * 25; // 25s safety cap
-const MIN_SPEECH_MS = 220;
-const SILENCE_CUTOFF_MS = 900; // Snappy ChatGPT/Gemini-like turn handoff
-const BARGE_IN_HOLD_MS = 280;
-const POST_REPLY_GUARD_MS = 220;
+const PRE_ROLL_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.45); // 450ms pre-roll
+const MAX_UTTERANCE_SAMPLES = TARGET_SAMPLE_RATE * 20; // 20s safety cap
+const MIN_SPEECH_MS = 280; // Ignore clicks, breaths, chair creaks
+const SILENCE_CUTOFF_MS = 680; // Crisp, snappy conversational handoff
+const BARGE_IN_HOLD_MS = 320;
+const POST_REPLY_GUARD_MS = 450; // Guard against speaker reverb tail triggering Whisper
 
 function downsampleTo16k(input: Float32Array, inputSampleRate: number): Float32Array {
   if (inputSampleRate === TARGET_SAMPLE_RATE) return input;
@@ -122,7 +122,9 @@ export function useGroqVoice() {
   const [liveAiCaption, setLiveAiCaption] = useState('');
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [lastModel, setLastModel] = useState<string | null>(null);
+  const [detectedActiveLang, setDetectedActiveLang] = useState<string>('Auto');
   const [transcripts, setTranscripts] = useState<VoiceTranscriptEntry[]>([]);
+  const activeLanguageRef = useRef<string>('');
 
   const configRef = useRef<VoiceSessionConfig>({
     language: 'Auto (Any Language)',
@@ -416,22 +418,22 @@ export function useGroqVoice() {
         preRollSamplesRef.current -= dropped.length;
       }
 
-      // Adaptive noise floor (strictly capped low so normal speech ALWAYS triggers!)
+      // Adaptive noise floor (keeps room/fan hum out of Whisper!)
       if (!isCapturingRef.current) {
         noiseFloorRef.current = Math.max(
-          0.008,
-          Math.min(0.032, noiseFloorRef.current * 0.96 + rms * 0.04)
+          0.01,
+          Math.min(0.045, noiseFloorRef.current * 0.95 + rms * 0.05)
         );
       }
 
-      const speechThreshold = Math.max(0.036, noiseFloorRef.current * 2.6);
+      const speechThreshold = Math.max(0.052, noiseFloorRef.current * 2.9);
 
       if (!isCapturingRef.current) {
         if (rms > speechThreshold) {
           if (speechStartMsRef.current === 0) {
             speechStartMsRef.current = now;
           }
-          if (now - speechStartMsRef.current >= 90) {
+          if (now - speechStartMsRef.current >= 120) {
             isCapturingRef.current = true;
             lastVoiceMsRef.current = now;
             captureChunksRef.current = [...preRollRef.current];
@@ -704,10 +706,11 @@ export function useGroqVoice() {
           body: JSON.stringify({
             ...payload,
             language: configRef.current.language,
+            activeLanguage: activeLanguageRef.current || undefined,
             voiceName: configRef.current.voiceName,
             grade: configRef.current.grade,
             role: configRef.current.role,
-            history: transcriptsRef.current.slice(-8).map((t) => ({
+            history: transcriptsRef.current.slice(-6).map((t) => ({
               role: t.role,
               text: t.text,
             })),
@@ -719,6 +722,7 @@ export function useGroqVoice() {
           replyText?: string;
           audioBase64?: string | null;
           audioMimeType?: string;
+          activeLanguage?: string;
           speechLocale?: string;
           latencyMs?: number;
           model?: string;
@@ -733,10 +737,14 @@ export function useGroqVoice() {
         }
 
         if (data.ignoredSilence) {
-          enterListening(60);
+          enterListening(80);
           return;
         }
 
+        if (typeof data.activeLanguage === 'string' && data.activeLanguage.trim()) {
+          activeLanguageRef.current = data.activeLanguage;
+          setDetectedActiveLang(data.activeLanguage);
+        }
         if (typeof data.latencyMs === 'number') setLastLatencyMs(data.latencyMs);
         if (typeof data.model === 'string') setLastModel(data.model);
 
@@ -983,12 +991,17 @@ export function useGroqVoice() {
 
   const updateSessionContext = useCallback((opts: VoiceSessionConfig) => {
     configRef.current = opts;
+    // Reset sticky dialect when user changes selector explicitly in Settings
+    activeLanguageRef.current = opts.language.startsWith('Auto') ? '' : opts.language;
+    setDetectedActiveLang(opts.language.startsWith('Auto') ? 'Auto' : opts.language);
   }, []);
 
   const clearTranscripts = useCallback(() => {
     setTranscripts([]);
     setLiveUserCaption('');
     setLiveAiCaption('');
+    activeLanguageRef.current = '';
+    setDetectedActiveLang('Auto');
   }, []);
 
   useEffect(() => {
@@ -1008,6 +1021,7 @@ export function useGroqVoice() {
     liveAiCaption,
     lastLatencyMs,
     lastModel,
+    detectedActiveLang,
     transcripts,
     inputLevelRef,
     outputLevelRef,
