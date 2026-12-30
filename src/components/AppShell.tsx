@@ -78,7 +78,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#202923] flex flex-col lg:flex-row">
-      {/* Desktop Left Sidebar — Sleek ChatGPT / Gemini workspace rail */}
+      {/* Desktop left sidebar — AI workspace rail */}
       <aside className="no-print hidden lg:flex lg:w-[268px] lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#E4E7E1] bg-[#F4F3EE]/85 backdrop-blur-md">
         <div className="flex h-16 items-center justify-between px-5">
           <button

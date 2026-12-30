@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useGeminiLiveVoice } from '../hooks/useGeminiLiveVoice';
+import { useGroqVoice } from '../hooks/useGroqVoice';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { SavedLesson, ShareCardData, UserProfile } from '../types';
 import { VoiceOrbCanvas } from './VoiceOrbCanvas';
@@ -49,12 +49,12 @@ const INDIAN_VOICE_LANGUAGES = [
 ];
 
 const VOICE_PERSONAS = [
-  { id: 'Zephyr', label: 'Zephyr', tone: 'Warm & clear' },
-  { id: 'Kore', label: 'Kore', tone: 'Calm teacher' },
-  { id: 'Puck', label: 'Puck', tone: 'Friendly & lively' },
-  { id: 'Charon', label: 'Charon', tone: 'Deep & steady' },
-  { id: 'Fenrir', label: 'Fenrir', tone: 'Expressive' },
-  { id: 'Aoede', label: 'Aoede', tone: 'Gentle storyteller' },
+  { id: 'Fritz-PlayAI', label: 'Fritz', tone: 'Warm & clear' },
+  { id: 'Arista-PlayAI', label: 'Arista', tone: 'Calm teacher' },
+  { id: 'Atlas-PlayAI', label: 'Atlas', tone: 'Friendly & lively' },
+  { id: 'Mason-PlayAI', label: 'Mason', tone: 'Deep & steady' },
+  { id: 'Quinn-PlayAI', label: 'Quinn', tone: 'Expressive' },
+  { id: 'Thunder-PlayAI', label: 'Thunder', tone: 'Gentle storyteller' },
 ];
 
 const QUICK_PROMPTS = [
@@ -91,14 +91,14 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     sendTextPrompt,
     updateSessionContext,
     clearTranscripts,
-  } = useGeminiLiveVoice();
+  } = useGroqVoice();
 
   const [selectedLang, setSelectedLang] = useState<string>(
     initialLanguage && initialLanguage !== 'English'
       ? initialLanguage
       : 'Auto (Any Indian Language)'
   );
-  const [selectedVoice, setSelectedVoice] = useState<string>('Zephyr');
+  const [selectedVoice, setSelectedVoice] = useState<string>('Fritz-PlayAI');
   const [talkMode, setTalkMode] = useState<'tap-or-live' | 'hold-to-talk'>('tap-or-live');
   const [showCaptions, setShowCaptions] = useState(true);
   const [showTranscriptDrawer, setShowTranscriptDrawer] = useState(false);
@@ -134,7 +134,6 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     }
     await startVoiceInteraction({
       ...sessionOpts,
-      preferLiveStream: true,
       autoStopOnSilence: true,
     });
   };
@@ -197,7 +196,6 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     }
     await startVoiceInteraction({
       ...sessionOpts,
-      preferLiveStream: false,
       autoStopOnSilence: false,
     });
   };
@@ -260,7 +258,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
 
   const statusLabel = (() => {
     if (!isOnline) return 'Offline · Connect to talk';
-    if (status === 'connecting') return 'Connecting to Gemini Voice...';
+    if (status === 'connecting') return 'Connecting to Groq Voice...';
     if (status === 'thinking') return 'Thinking & preparing voice reply...';
     if (status === 'speaking') return 'Speaking · Tap orb to ask next';
     if (status === 'listening') {
@@ -295,7 +293,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
       aria-modal="true"
       aria-label="Bhasha Setu Live Voice Tutor"
     >
-      {/* Top Bar — Exact sleek dark minimal buttons matching ChatGPT / Gemini Voice */}
+      {/* Top Bar — Voice tutor controls */}
       <header className="relative z-20 flex items-center justify-between px-4 sm:px-6 pt-4 sm:pt-5">
         <button
           type="button"
@@ -402,7 +400,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
         </div>
       </main>
 
-      {/* Bottom Dock — Exact sleek ChatGPT/Gemini Voice Layout */}
+      {/* Bottom Dock — Voice tutor controls */}
       <footer className="relative z-20 px-4 sm:px-6 pb-5 sm:pb-7 pt-2 pb-safe">
         <AnimatePresence>
           {showPromptsPopover && (
@@ -739,7 +737,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
               </div>
             </div>
 
-            {/* Gemini Voice Persona Picker */}
+            {/* Voice persona picker */}
             <div className="space-y-2.5">
               <p className="text-xs font-medium text-white/60">Tutor Voice</p>
               <div className="grid grid-cols-2 gap-2">

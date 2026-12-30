@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import type { VoiceSessionStatus } from '../hooks/useGeminiLiveVoice';
+import type { VoiceSessionStatus } from '../hooks/useGroqVoice';
 
 interface VoiceOrbCanvasProps {
   status: VoiceSessionStatus;

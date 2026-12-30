@@ -47,7 +47,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [schoolOrVillage, setSchoolOrVillage] = useState(profile.schoolOrVillage);
   const [speechRate, setSpeechRate] = useState(profile.speechRate);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [serverGeminiReady, setServerGeminiReady] = useState<boolean | null>(null);
+  const [serverGroqReady, setServerGroqReady] = useState<boolean | null>(null);
 
   useEffect(() => {
     setName(profile.name);
@@ -60,12 +60,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     if (!isOnline) {
-      setServerGeminiReady(false);
+      setServerGroqReady(false);
       return;
     }
     checkApiHealth()
-      .then((res) => setServerGeminiReady(res.geminiConfigured))
-      .catch(() => setServerGeminiReady(false));
+      .then((res) => setServerGroqReady(res.groqConfigured))
+      .catch(() => setServerGroqReady(false));
   }, [isOnline]);
 
   const handleSave = (e: React.FormEvent) => {
@@ -328,12 +328,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ) : (
                 <WifiOff className="w-3.5 h-3.5 text-[#B85D3B]" aria-hidden="true" />
               )}
-              <span>Network &amp; Gemini Service</span>
+              <span>Network &amp; Groq Service</span>
             </p>
             <p className="text-[#526057]">
               {isOnline
-                ? serverGeminiReady
-                  ? 'Connected · Gemini voice & tutor ready'
+                ? serverGroqReady
+                  ? 'Connected · Groq voice & tutor ready'
                   : 'Connected · Checking service'
                 : 'Offline · Saved lessons available locally'}
             </p>

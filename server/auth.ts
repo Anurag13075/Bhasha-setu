@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getGeminiApiKey } from './env.ts';
+import { getGroqApiKey } from './env.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,7 +21,7 @@ function getSigningKey(): string {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) {
     return process.env.SESSION_SECRET.trim();
   }
-  const seed = getGeminiApiKey() || 'bhasha-setu-ephemeral-signing-seed';
+  const seed = getGroqApiKey() || 'bhasha-setu-ephemeral-signing-seed';
   return crypto.createHash('sha256').update(`bhasha-setu:${seed}`).digest('hex');
 }
 

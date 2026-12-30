@@ -74,7 +74,7 @@ export const ContentGenerator: React.FC<ContentGeneratorProps> = ({
     e.preventDefault();
     if (!topic.trim()) return;
     if (!isOnline) {
-      setError('Internet connection is required to generate new materials with Gemini.');
+      setError('Internet connection is required to generate new materials with Groq.');
       return;
     }
 
@@ -175,7 +175,7 @@ export const ContentGenerator: React.FC<ContentGeneratorProps> = ({
   return (
     <div className="space-y-6">
       <div className="no-print border-b border-[#DCE3DD] pb-5">
-        <p className="text-xs font-medium text-[#B85D3B]">Teacher Curriculum Studio · Gemini AI</p>
+        <p className="text-xs font-medium text-[#B85D3B]">Teacher Curriculum Studio · Groq AI</p>
         <h1 className="mt-1 font-display text-3xl font-semibold text-[#202923]">
           Educational Content Generator
         </h1>

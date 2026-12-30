@@ -1,41 +1,27 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { getGeminiApiKey } from './env.ts';
+import { getGroqApiKey } from './env.ts';
 
-const FAST_VOICE_CHAT_MODEL = 'gemini-3.1-flash-lite';
-const BACKUP_VOICE_CHAT_MODEL = 'gemini-4-hydrogen';
-const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
-const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+const CHAT_MODEL = 'llama-3.3-70b-versatile';
+const TRANSCRIBE_MODEL = 'whisper-large-v3-turbo';
+const TTS_MODEL = 'playai-tts';
 
-function getChatAi(): GoogleGenAI {
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  ms: number,
+  label: string
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error(`${label} timed out after ${ms}ms.`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
-
-function getTtsAi(): GoogleGenAI {
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    apiVersion: 'v1beta',
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
-    ),
-  ]);
 }
 
 export interface VoiceTurnRequest {
@@ -93,44 +79,42 @@ async function transcribeUserAudio(
   mimeType: string,
   language: string
 ): Promise<string> {
-  const chatAi = getChatAi();
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
+  }
   const cleanMime =
     mimeType && mimeType.startsWith('audio/') ? mimeType.split(';')[0] : 'audio/webm';
 
-  const prompt =
-    language === 'Auto (Any Indian Language)'
-      ? 'Transcribe this spoken audio accurately in the exact Indian language or English spoken. Return ONLY the transcript text with no commentary.'
-      : `Transcribe this spoken audio accurately (likely in ${language}, Hindi, or English). Return ONLY the transcript text with no commentary.`;
-
-  const models = [TRANSCRIBE_MODEL, FAST_VOICE_CHAT_MODEL, BACKUP_VOICE_CHAT_MODEL];
-  let lastErr: unknown;
-
-  for (const model of models) {
-    try {
-      const resp = await withTimeout(
-        chatAi.models.generateContent({
-          model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: prompt },
-                { inlineData: { data: audioBase64, mimeType: cleanMime } },
-              ],
-            },
-          ],
-        }),
-        14000,
-        `Transcribe(${model})`
-      );
-      const text = (resp.text ?? '').trim();
-      if (text) return text;
-    } catch (err) {
-      lastErr = err;
-    }
+  const bytes = Buffer.from(audioBase64, 'base64');
+  const extension = cleanMime.split('/')[1] || 'webm';
+  const form = new FormData();
+  form.append('file', new Blob([Uint8Array.from(bytes)], { type: cleanMime }), `recording.${extension}`);
+  form.append('model', TRANSCRIBE_MODEL);
+  form.append('response_format', 'json');
+  if (language !== 'Auto (Any Indian Language)') {
+    form.append('prompt', `Transcribe accurately. The speaker may be speaking ${language}.`);
   }
 
-  throw lastErr instanceof Error ? lastErr : new Error('Could not transcribe voice recording.');
+  const response = await fetchWithTimeout(
+    'https://api.groq.com/openai/v1/audio/transcriptions',
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+    },
+    14000,
+    'Groq transcription'
+  );
+  const result = (await response.json()) as { text?: string; error?: { message?: string } };
+  if (!response.ok) {
+    throw new Error(result.error?.message || `Groq transcription returned status ${response.status}.`);
+  }
+  const text = result.text?.trim();
+  if (!text) {
+    throw new Error('Groq returned no transcript. Please try recording again.');
+  }
+  return text;
 }
 
 async function generateSpokenReply(params: {
@@ -140,7 +124,10 @@ async function generateSpokenReply(params: {
   role: string;
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;
 }): Promise<string> {
-  const chatAi = getChatAi();
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
+  }
   const systemInstruction = buildSpokenTutorInstruction({
     language: params.language,
     grade: params.grade,
@@ -156,83 +143,98 @@ async function generateSpokenReply(params: {
     ? `Recent voice conversation:\n${historyLines}\n\nLearner now says: ${params.userText}`
     : params.userText;
 
-  const models = [FAST_VOICE_CHAT_MODEL, BACKUP_VOICE_CHAT_MODEL];
-  let lastErr: unknown;
-
-  for (const model of models) {
-    try {
-      const thinkingLevel =
-        model === FAST_VOICE_CHAT_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
-      const resp = await withTimeout(
-        chatAi.models.generateContent({
-          model,
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel },
-          },
-        }),
-        14000,
-        `VoiceReply(${model})`
-      );
-      const cleaned = (resp.text ?? '')
-        .replace(/[*_`#>-]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (cleaned) return cleaned;
-    } catch (err) {
-      lastErr = err;
-    }
+  const response = await fetchWithTimeout(
+    'https://api.groq.com/openai/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: CHAT_MODEL,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: contents },
+        ],
+        temperature: 0.4,
+      }),
+    },
+    14000,
+    'Groq voice reply'
+  );
+  const result = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { message?: string };
+  };
+  if (!response.ok) {
+    throw new Error(result.error?.message || `Groq voice reply returned status ${response.status}.`);
   }
-
-  throw lastErr instanceof Error ? lastErr : new Error('Could not generate voice tutor reply.');
+  const cleaned = (result.choices?.[0]?.message?.content ?? '')
+    .replace(/[*_`#>-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) {
+    throw new Error('Groq returned an empty voice tutor reply.');
+  }
+  return cleaned;
 }
 
-async function synthesizeReplySpeech(
+export async function synthesizeSpeech(
   replyText: string,
-  voiceName: string
-): Promise<{ audioBase64: string; mimeType: string } | null> {
-  const allowedVoices = new Set(['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede']);
-  const safeVoice = allowedVoices.has(voiceName) ? voiceName : 'Zephyr';
-
-  try {
-    const ttsAi = getTtsAi();
-    const resp = await withTimeout(
-      ttsAi.models.generateContent({
-        model: TTS_MODEL,
-        contents: [{ role: 'user', parts: [{ text: replyText }] }],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: safeVoice },
-            },
-          },
-        },
-      }),
-      15000,
-      'GeminiTTS'
-    );
-
-    const parts = resp.candidates?.[0]?.content?.parts ?? [];
-    for (const part of parts) {
-      if (part.inlineData?.data) {
-        return {
-          audioBase64: part.inlineData.data,
-          mimeType: part.inlineData.mimeType || 'audio/wav',
-        };
-      }
-    }
-    return null;
-  } catch (err) {
-    console.error('[VoiceTurn] TTS synthesis failed:', err instanceof Error ? err.message : err);
-    return null;
+  voiceName: string,
+  speed = 1
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
   }
+  const response = await fetchWithTimeout(
+    'https://api.groq.com/openai/v1/audio/speech',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'audio/wav',
+      },
+      body: JSON.stringify({
+        model: TTS_MODEL,
+        input: replyText,
+        voice: [
+          'Fritz-PlayAI',
+          'Arista-PlayAI',
+          'Atlas-PlayAI',
+          'Mason-PlayAI',
+          'Quinn-PlayAI',
+          'Thunder-PlayAI',
+        ].includes(voiceName)
+          ? voiceName
+          : 'Fritz-PlayAI',
+        response_format: 'wav',
+        speed: Math.max(0.5, Math.min(1.5, speed)),
+      }),
+    },
+    15000,
+    'Groq text-to-speech'
+  );
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(error || `Groq text-to-speech returned status ${response.status}.`);
+  }
+  const audio = Buffer.from(await response.arrayBuffer());
+  if (!audio.length) {
+    throw new Error('Groq returned empty audio.');
+  }
+  return {
+    audioBase64: audio.toString('base64'),
+    mimeType: response.headers.get('content-type')?.split(';')[0] || 'audio/wav',
+  };
 }
 
 export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnResponse> {
-  if (!getGeminiApiKey()) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  if (!getGroqApiKey()) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
   }
 
   const startedAt = Date.now();
@@ -258,15 +260,15 @@ export async function handleVoiceTurn(req: VoiceTurnRequest): Promise<VoiceTurnR
     history: req.history,
   });
 
-  const tts = await synthesizeReplySpeech(replyText, req.voiceName);
+  const tts = await synthesizeSpeech(replyText, req.voiceName);
 
   return {
     userTranscript,
     replyText,
-    audioBase64: tts?.audioBase64 ?? null,
-    audioMimeType: tts?.mimeType ?? 'audio/wav',
+    audioBase64: tts.audioBase64,
+    audioMimeType: tts.mimeType,
     language: req.language,
     latencyMs: Date.now() - startedAt,
-    ttsUnavailable: !tts,
+    ttsUnavailable: false,
   };
 }

@@ -121,7 +121,7 @@ function pickSupportedRecorderMime(): string {
   return '';
 }
 
-export function useGeminiLiveVoice() {
+export function useGroqVoice() {
   const [status, setStatus] = useState<VoiceSessionStatus>('idle');
   const [engineMode, setEngineMode] = useState<VoiceEngineMode>('voice-turn');
   const [error, setError] = useState<string | null>(null);
@@ -671,7 +671,7 @@ export function useGeminiLiveVoice() {
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error(
-        'Microphone capture is unavailable in this browser. You can still type in "Ask Bhasha Setu" below to hear Gemini reply aloud.'
+        'Microphone capture is unavailable in this browser. You can still type in "Ask Bhasha Setu" below to hear Groq reply aloud.'
       );
     }
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -689,14 +689,13 @@ export function useGeminiLiveVoice() {
   /**
    * Starts a voice session:
    * - Synchronously unlocks Output AudioContext on user tap (fixes iOS/Android Safari/Chrome hangs).
-   * - Attempts Gemini Live WebSocket with a strict 3.5s handshake timeout if `preferLiveStream` is true.
-   * - Automatically and seamlessly falls back to HTTP Gemini Voice-Turn (Transcribe + Hydrogen + 24kHz TTS WAV)
+   * - Uses Groq speech-to-text, chat completions, and text-to-speech over HTTP.
+   * - Keeps the existing recording UX, then sends one voice turn to the server.
    *   so the user is NEVER stuck on "Connecting...".
    */
   const startVoiceInteraction = useCallback(
     async (
       opts: VoiceSessionConfig & {
-        preferLiveStream?: boolean;
         autoStopOnSilence?: boolean;
       }
     ) => {
@@ -728,192 +727,11 @@ export function useGeminiLiveVoice() {
 
       try {
         const stream = await ensureMicStream();
-
-        // Fast, zero-hang path when Tap-to-Speak mode is preferred
-        if (opts.preferLiveStream === false) {
-          await startVoiceTurnRecording(stream, opts.autoStopOnSilence ?? true);
-          return;
-        }
-
-        // Otherwise try real-time Gemini Live WebSocket with a strict 3.5s timeout fallback
-        setStatus('connecting');
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${wsProto}//${window.location.host}/api/live-voice`);
-        wsRef.current = ws;
-
-        let settled = false;
-        const fallbackToVoiceTurn = () => {
-          if (settled || abortedRef.current) return;
-          settled = true;
-          if (wsTimeoutRef.current) {
-            window.clearTimeout(wsTimeoutRef.current);
-            wsTimeoutRef.current = null;
-          }
-          try {
-            ws.close();
-          } catch {
-            // Ignore
-          }
-          wsRef.current = null;
-          sessionReadyRef.current = false;
-          startVoiceTurnRecording(stream, opts.autoStopOnSilence ?? true);
-        };
-
-        wsTimeoutRef.current = window.setTimeout(fallbackToVoiceTurn, 3500);
-
-        ws.onopen = () => {
-          if (settled || abortedRef.current) return;
-          ws.send(
-            JSON.stringify({
-              type: 'start',
-              language: opts.language,
-              voiceName: opts.voiceName,
-              grade: opts.grade,
-              role: opts.role,
-            })
-          );
-        };
-
-        ws.onmessage = (event) => {
-          try {
-            const msg = JSON.parse(event.data as string) as {
-              type: string;
-              audio?: string;
-              text?: string;
-              error?: string;
-            };
-
-            if (msg.type === 'ready') {
-              if (wsTimeoutRef.current) {
-                window.clearTimeout(wsTimeoutRef.current);
-                wsTimeoutRef.current = null;
-              }
-              settled = true;
-              sessionReadyRef.current = true;
-              engineModeRef.current = 'live-ws';
-              setEngineMode('live-ws');
-              setStatus(isMutedRef.current ? 'muted' : 'listening');
-
-              // Attach 16kHz PCM mic streamer using native AudioContext rate (never forcing sampleRate!)
-              try {
-                const AudioCtx =
-                  window.AudioContext ||
-                  (window as unknown as { webkitAudioContext: typeof AudioContext })
-                    .webkitAudioContext;
-                const inputCtx = new AudioCtx();
-                inputCtxRef.current = inputCtx;
-                if (inputCtx.state === 'suspended') {
-                  inputCtx.resume().catch(() => {});
-                }
-                const source = inputCtx.createMediaStreamSource(stream);
-                const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-                const silentGain = inputCtx.createGain();
-                silentGain.gain.value = 0;
-
-                sourceNodeRef.current = source;
-                processorRef.current = processor;
-
-                source.connect(processor);
-                processor.connect(silentGain);
-                silentGain.connect(inputCtx.destination);
-
-                processor.onaudioprocess = (audioEvent) => {
-                  const channelData = audioEvent.inputBuffer.getChannelData(0);
-                  if (isMutedRef.current) {
-                    inputLevelRef.current *= 0.7;
-                    return;
-                  }
-                  const rms = computeRms(channelData);
-                  inputLevelRef.current = inputLevelRef.current * 0.5 + rms * 0.5;
-                  if (
-                    sessionReadyRef.current &&
-                    wsRef.current &&
-                    wsRef.current.readyState === WebSocket.OPEN
-                  ) {
-                    const pcm16k = downsampleTo16k(channelData, inputCtx.sampleRate);
-                    const base64 = float32ToPcm16Base64(pcm16k);
-                    wsRef.current.send(JSON.stringify({ type: 'audio', audio: base64 }));
-                  }
-                };
-              } catch {
-                fallbackToVoiceTurn();
-              }
-              return;
-            }
-
-            if (msg.type === 'audio' && msg.audio) {
-              schedulePcmPlayback(msg.audio);
-              return;
-            }
-
-            if (msg.type === 'inputTranscript' && msg.text) {
-              if (currentAiTurnRef.current.trim()) flushTranscriptTurn('assistant');
-              currentUserTurnRef.current += msg.text;
-              setLiveUserCaption(currentUserTurnRef.current.trim());
-              return;
-            }
-
-            if (msg.type === 'outputTranscript' && msg.text) {
-              if (currentUserTurnRef.current.trim()) flushTranscriptTurn('user');
-              currentAiTurnRef.current += msg.text;
-              setLiveAiCaption(currentAiTurnRef.current.trim());
-              return;
-            }
-
-            if (msg.type === 'interrupted') {
-              stopAllPlayback();
-              flushTranscriptTurn('assistant');
-              setLiveAiCaption('');
-              if (sessionReadyRef.current) {
-                setStatus(isMutedRef.current ? 'muted' : 'listening');
-              }
-              return;
-            }
-
-            if (msg.type === 'turnComplete') {
-              flushTranscriptTurn('user');
-              flushTranscriptTurn('assistant');
-              return;
-            }
-
-            if (msg.type === 'error') {
-              if (!settled) {
-                fallbackToVoiceTurn();
-              } else {
-                setError(msg.error || 'Voice stream interrupted. Tap the orb to continue.');
-                setStatus('error');
-              }
-              return;
-            }
-
-            if (msg.type === 'closed') {
-              sessionReadyRef.current = false;
-              if (!settled) {
-                fallbackToVoiceTurn();
-              } else {
-                setStatus('idle');
-              }
-            }
-          } catch {
-            // Ignore malformed WS frames
-          }
-        };
-
-        ws.onerror = () => {
-          fallbackToVoiceTurn();
-        };
-
-        ws.onclose = () => {
-          if (!settled) {
-            fallbackToVoiceTurn();
-          } else {
-            sessionReadyRef.current = false;
-          }
-        };
+        await startVoiceTurnRecording(stream, opts.autoStopOnSilence ?? true);
       } catch (err) {
         const msg =
           err instanceof Error && err.name === 'NotAllowedError'
-            ? 'Microphone permission was denied. Allow mic access, or type a question below to hear Gemini speak.'
+            ? 'Microphone permission was denied. Allow mic access, or type a question below to hear Groq speak.'
             : err instanceof Error
               ? err.message
               : 'Could not access microphone.';
@@ -924,8 +742,6 @@ export function useGeminiLiveVoice() {
     [
       ensureMicStream,
       ensureOutputContext,
-      flushTranscriptTurn,
-      schedulePcmPlayback,
       startVoiceTurnRecording,
       status,
       stopAllPlayback,
@@ -960,8 +776,7 @@ export function useGeminiLiveVoice() {
 
   /**
    * Works immediately even without mic permission or active WebSocket:
-   * - If Gemini Live WS is open & ready, sends directly over WS.
-   * - Otherwise calls POST /api/voice-turn and speaks the 24kHz Gemini WAV answer aloud!
+   * - Sends text to the Groq voice-turn endpoint and plays the generated audio.
    */
   const sendTextPrompt = useCallback(
     async (text: string, opts: VoiceSessionConfig) => {

@@ -209,7 +209,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 {t.heroSubtitle}
               </p>
 
-              {/* Primary Action Row — ChatGPT/Gemini clean pills */}
+              {/* Primary action row */}
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
@@ -303,7 +303,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div>
               <p className="font-display text-2xl font-semibold text-[#174D38]">Voice-to-Voice</p>
               <p className="mt-1 text-sm text-[#526057]">
-                Speak naturally and hear instant Gemini voice answers
+                Speak naturally and hear instant Groq voice answers
               </p>
             </div>
             <div>

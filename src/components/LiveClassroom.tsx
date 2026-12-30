@@ -90,7 +90,7 @@ export const LiveClassroom: React.FC<LiveClassroomProps> = ({
   const targetLang: LanguageName = speakerMode === 'teacher' ? studentLang : 'Hindi';
 
   const sourceSupportsVoice = isLanguageSpeechSupported(sourceLang) && hasSTT;
-  const targetSupportsTTS = isLanguageSpeechSupported(targetLang) && hasTTS;
+  const targetSupportsTTS = hasTTS;
 
   const latestTurn = turns[0] ?? null;
 
@@ -116,7 +116,7 @@ export const LiveClassroom: React.FC<LiveClassroomProps> = ({
     }
     if (!isOnline) {
       setErrorMsg(
-        'Internet connection is required for Gemini classroom translation. You can still review your saved lessons and offline vocabulary.'
+        'Internet connection is required for Groq classroom translation. You can still review your saved lessons and offline vocabulary.'
       );
       return;
     }
@@ -182,7 +182,7 @@ export const LiveClassroom: React.FC<LiveClassroomProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#DCE3DD] pb-5">
         <div>
           <p className="text-xs font-medium text-[#B85D3B]">
-            Turn-by-Turn Classroom Prototype · Powered by Gemini
+            Turn-by-Turn Classroom Prototype · Powered by Groq
           </p>
           <h1 className="mt-1 font-display text-3xl font-semibold text-[#202923]">
             Live Classroom Translation
@@ -392,7 +392,7 @@ export const LiveClassroom: React.FC<LiveClassroomProps> = ({
               {isTranslating ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  <span>Translating with Gemini...</span>
+                  <span>Translating with Groq...</span>
                 </>
               ) : (
                 <>
@@ -435,8 +435,8 @@ export const LiveClassroom: React.FC<LiveClassroomProps> = ({
               </h2>
               <p className="text-xs text-[#526057]">
                 {targetSupportsTTS
-                  ? 'Hindi speech playback ready'
-                  : `Browser TTS unavailable for ${targetLang} — use phonetic guide below`}
+                  ? 'Groq speech playback ready'
+                  : 'Audio playback is unavailable in this browser'}
               </p>
             </div>
             {latestTurn && (
@@ -524,7 +524,7 @@ export const LiveClassroom: React.FC<LiveClassroomProps> = ({
 
               {/* Playback, Save, Share Actions */}
               <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#DCE3DD]">
-                {isLanguageSpeechSupported(latestTurn.targetLang) && hasTTS ? (
+                {hasTTS ? (
                   <button
                     type="button"
                     onClick={() => speakText(latestTurn.result.translatedText, latestTurn.targetLang)}

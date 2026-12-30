@@ -6,7 +6,6 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { createApiApp } from './server/app.ts';
-import { attachLiveVoiceServer } from './server/live.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,7 +15,6 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
   const server = http.createServer(app);
-  attachLiveVoiceServer(server);
 
   // Serve Vite in dev or static dist in production
   const isProd = process.env.NODE_ENV === 'production';

@@ -74,7 +74,7 @@ export const TranslationStudio: React.FC<TranslationStudioProps> = ({
     e.preventDefault();
     if (!sourceText.trim()) return;
     if (!isOnline) {
-      setError('Internet is required to run Gemini translation.');
+      setError('Internet is required to run Groq translation.');
       return;
     }
     setLoading(true);
@@ -124,7 +124,7 @@ export const TranslationStudio: React.FC<TranslationStudioProps> = ({
   return (
     <div className="space-y-6">
       <div className="border-b border-[#DCE3DD] pb-5">
-        <p className="text-xs font-medium text-[#B85D3B]">Pedagogical Bridge · Gemini AI</p>
+        <p className="text-xs font-medium text-[#B85D3B]">Pedagogical Bridge · Groq AI</p>
         <h1 className="mt-1 font-display text-3xl font-semibold text-[#202923]">
           Translation Studio
         </h1>
@@ -304,7 +304,7 @@ export const TranslationStudio: React.FC<TranslationStudioProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#DCE3DD]">
-                  {isLanguageSpeechSupported(targetLang) && hasTTS && (
+                  {hasTTS && (
                     <button
                       type="button"
                       onClick={() => speakText(result.translatedText, targetLang)}

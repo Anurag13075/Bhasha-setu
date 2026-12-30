@@ -1,77 +1,63 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { getGeminiApiKey } from './env.ts';
+import { getGroqApiKey } from './env.ts';
 
-const PRIMARY_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const MODEL = 'llama-3.3-70b-versatile';
+const Type = {
+  OBJECT: 'object',
+  STRING: 'string',
+  ARRAY: 'array',
+  INTEGER: 'integer',
+  BOOLEAN: 'boolean',
+} as const;
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+interface GroqCompletionResponse {
+  model?: string;
+  choices?: Array<{ message?: { content?: unknown } }>;
+  error?: { message?: string };
 }
 
-async function generateWithRetry(
-  ai: GoogleGenAI,
+async function generateWithGroq(
+  apiKey: string,
   params: {
     contents: string;
     systemInstruction: string;
     responseSchema: Record<string, unknown>;
   }
 ) {
-  const attempts: Array<{ model: string; delayMs: number; timeoutMs: number }> = [
-    { model: PRIMARY_MODEL, delayMs: 0, timeoutMs: 14000 },
-    { model: FALLBACK_MODEL, delayMs: 200, timeoutMs: 18000 },
-  ];
-
-  let lastError: unknown;
-  for (const attempt of attempts) {
-    if (attempt.delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
-    }
-    try {
-      const response = await Promise.race([
-        ai.models.generateContent({
-          model: attempt.model,
-          contents: params.contents,
-          config: {
-            systemInstruction: params.systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: params.responseSchema,
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [
+          {
+            role: 'system',
+            content: `${params.systemInstruction}\n\nReturn only valid JSON matching this schema:\n${JSON.stringify(params.responseSchema)}`,
           },
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('TIMEOUT')), attempt.timeoutMs)
-        ),
-      ]);
-      return { response, model: attempt.model };
-    } catch (err) {
-      lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      const isRetryable =
-        msg.includes('503') ||
-        msg.includes('UNAVAILABLE') ||
-        msg.includes('overloaded') ||
-        msg.includes('TIMEOUT') ||
-        msg.includes('404') ||
-        msg.includes('NOT_FOUND') ||
-        msg.includes('429') ||
-        msg.includes('RESOURCE_EXHAUSTED');
-      if (!isRetryable) {
-        throw err;
-      }
+          { role: 'user', content: params.contents },
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.2,
+      }),
+    });
+    const data = (await response.json()) as GroqCompletionResponse;
+    if (!response.ok) {
+      throw new Error(data.error?.message || `Groq API returned status ${response.status}.`);
     }
+    const text = data.choices?.[0]?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) {
+      throw new Error('Groq returned an empty response.');
+    }
+    return { response: { text }, model: data.model || MODEL };
+  } finally {
+    clearTimeout(timeout);
   }
-  throw lastError;
 }
 
 export interface TranslationPayload {
@@ -101,7 +87,10 @@ const TRIBAL_LANGUAGES = new Set(['Ho', 'Mundari', 'Santhali']);
 
 export async function translateClassroomTurn(payload: TranslationPayload) {
   const startedAt = Date.now();
-  const ai = getGeminiClient();
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
+  }
 
   const involvesTribal =
     TRIBAL_LANGUAGES.has(payload.sourceLang) || TRIBAL_LANGUAGES.has(payload.targetLang);
@@ -122,7 +111,7 @@ Target language: ${payload.targetLang}
 Classroom context: ${payload.context || 'General primary school classroom dialogue'}
 Text: """${payload.text}"""`;
 
-  const { response, model } = await generateWithRetry(ai, {
+  const { response, model } = await generateWithGroq(apiKey, {
     contents: userPrompt,
     systemInstruction,
     responseSchema: {
@@ -196,7 +185,10 @@ Text: """${payload.text}"""`;
 
 export async function askBhashaTutor(payload: TutorPayload) {
   const startedAt = Date.now();
-  const ai = getGeminiClient();
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
+  }
 
   const involvesTribal = TRIBAL_LANGUAGES.has(payload.studentLanguage);
 
@@ -225,7 +217,7 @@ Your pedagogical rules:
 Learner's preferred language: ${payload.studentLanguage}
 Grade level: ${payload.grade}`;
 
-  const { response, model } = await generateWithRetry(ai, {
+  const { response, model } = await generateWithGroq(apiKey, {
     contents: prompt,
     systemInstruction,
     responseSchema: {
@@ -313,7 +305,10 @@ Grade level: ${payload.grade}`;
 
 export async function generateEducationalContent(payload: ContentGeneratorPayload) {
   const startedAt = Date.now();
-  const ai = getGeminiClient();
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
+  }
 
   const involvesTribal = TRIBAL_LANGUAGES.has(payload.studentLanguage);
 
@@ -335,7 +330,7 @@ Topic: ${payload.topic}
 Teaching Language: ${payload.teachingLanguage}
 Student Language: ${payload.studentLanguage}`;
 
-  const { response, model } = await generateWithRetry(ai, {
+  const { response, model } = await generateWithGroq(apiKey, {
     contents: prompt,
     systemInstruction,
     responseSchema: {

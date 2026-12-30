@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getLanguageMeta } from '../data/i18n';
+import { requestSpeechAudio } from '../services/api';
 import type { LanguageName } from '../types';
 
 interface SpeechRecognitionEventLike {
@@ -46,6 +47,7 @@ export function useBrowserSpeech(speechRate = 0.95) {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const hasSTT =
     typeof window !== 'undefined' &&
@@ -55,16 +57,15 @@ export function useBrowserSpeech(speechRate = 0.95) {
           .webkitSpeechRecognition
     );
 
-  const hasTTS = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const hasTTS = typeof window !== 'undefined' && typeof Audio !== 'undefined';
 
   useEffect(() => {
     return () => {
       recognitionRef.current?.stop();
-      if (hasTTS) {
-        window.speechSynthesis.cancel();
-      }
+      audioRef.current?.pause();
+      audioRef.current = null;
     };
-  }, [hasTTS]);
+  }, []);
 
   const startListening = useCallback(
     (
@@ -150,49 +151,47 @@ export function useBrowserSpeech(speechRate = 0.95) {
   }, []);
 
   const speakText = useCallback(
-    (text: string, lang: LanguageName) => {
+    (text: string, _lang: LanguageName) => {
       setSpeechError(null);
-      if (!isLanguageSpeechSupported(lang)) {
-        setSpeechError(
-          `Native browser speech synthesis is not available for ${lang}. Use the phonetic guide to read aloud.`
-        );
-        return false;
-      }
       if (!hasTTS) {
         setSpeechError('Audio playback is not supported in this browser.');
         return false;
       }
 
-      window.speechSynthesis.cancel();
-      const locale = getSpeechLocale(lang) ?? 'hi-IN';
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = locale;
-      utterance.rate = speechRate;
-      utterance.onstart = () => setIsSpeaking(true);
-      utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
+      audioRef.current?.pause();
+      const audio = new Audio();
+      audioRef.current = audio;
+      audio.onended = () => setIsSpeaking(false);
+      audio.onerror = () => {
+        setIsSpeaking(false);
+        setSpeechError('Groq speech playback failed. Please try again.');
+      };
 
-      const voices = window.speechSynthesis.getVoices();
-      const targetPrefix = locale.split('-')[0].toLowerCase();
-      const matchingVoice =
-        voices.find((v) => v.lang.toLowerCase().startsWith(targetPrefix)) ??
-        voices.find((v) => v.lang.toLowerCase().includes('in'));
-      if (matchingVoice) {
-        utterance.voice = matchingVoice;
-      }
-
-      window.speechSynthesis.speak(utterance);
+      requestSpeechAudio({ text, speed: speechRate })
+        .then(({ audioBase64, mimeType }) => {
+          if (audioRef.current !== audio) return;
+          audio.src = `data:${mimeType};base64,${audioBase64}`;
+          return audio.play();
+        })
+        .catch((err: unknown) => {
+          if (audioRef.current !== audio) return;
+          setIsSpeaking(false);
+          setSpeechError(err instanceof Error ? err.message : 'Could not generate Groq speech.');
+        });
+      setIsSpeaking(true);
       return true;
     },
     [hasTTS, speechRate]
   );
 
   const stopSpeaking = useCallback(() => {
-    if (hasTTS) {
-      window.speechSynthesis.cancel();
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
     }
     setIsSpeaking(false);
-  }, [hasTTS]);
+  }, []);
 
   return {
     hasSTT,

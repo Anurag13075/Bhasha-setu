@@ -12,7 +12,7 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
   if (!contentType.includes('application/json')) {
     if (!res.ok) {
       throw new Error(
-        `API endpoint returned status ${res.status}. Make sure the server API routes and GEMINI_API_KEY are deployed.`
+        `API endpoint returned status ${res.status}. Make sure the server API routes and GROQ_API_KEY are deployed.`
       );
     }
     throw new Error('Server returned an unexpected non-JSON response.');
@@ -28,8 +28,21 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-export async function checkApiHealth(): Promise<{ status: string; geminiConfigured: boolean }> {
+export async function checkApiHealth(): Promise<{ status: string; groqConfigured: boolean }> {
   const res = await fetch('/api/health');
+  return parseJsonResponse(res);
+}
+
+export async function requestSpeechAudio(params: {
+  text: string;
+  voiceName?: string;
+  speed?: number;
+}): Promise<{ audioBase64: string; mimeType: string }> {
+  const res = await fetch('/api/speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
   return parseJsonResponse(res);
 }
 

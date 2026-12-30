@@ -100,7 +100,7 @@ export const AITutor: React.FC<AITutorProps> = ({
 
     if (!isOnline) {
       setError(
-        'Gemini AI Tutor needs an internet connection. Open Saved Offline to read your saved lessons anytime.'
+        'Groq AI Tutor needs an internet connection. Open Saved Offline to read your saved lessons anytime.'
       );
       return;
     }
@@ -262,7 +262,7 @@ export const AITutor: React.FC<AITutorProps> = ({
       {/* Main Conversational Stage */}
       <div className="flex-1 flex flex-col">
         {isEmpty ? (
-          /* Serene ChatGPT / Gemini Centered Welcome Canvas */
+          /* Serene centered welcome canvas */
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
@@ -549,7 +549,7 @@ export const AITutor: React.FC<AITutorProps> = ({
         )}
       </div>
 
-      {/* Floating ChatGPT / Gemini-Style Pill Composer */}
+      {/* Floating assistant-style pill composer */}
       <div className="sticky bottom-[68px] lg:bottom-4 z-20 max-w-3xl mx-auto w-full pt-2">
         <form
           onSubmit={(e) => {

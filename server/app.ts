@@ -5,24 +5,24 @@ import {
   signupUser,
   updateAuthenticatedUser,
 } from './auth.ts';
-import { getGeminiApiKey } from './env.ts';
+import { getGroqApiKey } from './env.ts';
 import {
   askBhashaTutor,
   generateEducationalContent,
   translateClassroomTurn,
-} from './gemini.ts';
-import { handleVoiceTurn } from './voiceTurn.ts';
+} from './groq.ts';
+import { handleVoiceTurn, synthesizeSpeech } from './voiceTurn.ts';
 
-function formatGeminiError(err: unknown, fallbackPrefix: string): string {
+function formatGroqError(err: unknown, fallbackPrefix: string): string {
   const message = err instanceof Error ? err.message : fallbackPrefix;
-  if (message.includes('GEMINI_API_KEY')) {
-    return 'Gemini API key is missing on the server. Add GEMINI_API_KEY in your environment variables and redeploy.';
+  if (message.includes('GROQ_API_KEY')) {
+    return 'Groq API key is missing on the server. Add GROQ_API_KEY in your environment variables and redeploy.';
   }
-  if (message.includes('API_KEY_INVALID') || message.includes('403') || message.includes('PERMISSION_DENIED')) {
-    return 'The configured Gemini API key was rejected by Google AI. Please verify GEMINI_API_KEY in your deployment environment variables.';
+  if (message.includes('401') || message.includes('403') || message.includes('invalid_api_key')) {
+    return 'The configured Groq API key was rejected. Please verify GROQ_API_KEY in your deployment environment variables.';
   }
-  if (message.includes('429') || message.includes('RESOURCE_EXHAUSTED')) {
-    return 'Gemini API rate limit or quota was reached. Please wait a moment and try again.';
+  if (message.includes('429')) {
+    return 'Groq API rate limit or quota was reached. Please wait a moment and try again.';
   }
   return `${fallbackPrefix}: ${message}`;
 }
@@ -35,7 +35,7 @@ export function createApiApp(): express.Express {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      geminiConfigured: Boolean(getGeminiApiKey()),
+      groqConfigured: Boolean(getGroqApiKey()),
       runtime: process.env.VERCEL ? 'vercel-serverless' : 'node-server',
       timestamp: new Date().toISOString(),
     });
@@ -100,8 +100,28 @@ export function createApiApp(): express.Express {
       });
       return res.json(result);
     } catch (err: unknown) {
-      const formatted = formatGeminiError(err, 'Voice tutor could not respond');
+      const formatted = formatGroqError(err, 'Voice tutor could not respond');
       console.error('[/api/voice-turn] Error:', formatted);
+      return res.status(500).json({ error: formatted });
+    }
+  });
+
+  app.post('/api/speech', async (req, res) => {
+    try {
+      const { text, voiceName, speed } = req.body ?? {};
+      if (!text || typeof text !== 'string' || !text.trim()) {
+        return res.status(400).json({ error: 'Please provide text to speak.' });
+      }
+      const requestedSpeed = Number(speed);
+      const result = await synthesizeSpeech(
+        text.trim().slice(0, 3000),
+        String(voiceName || ''),
+        Number.isFinite(requestedSpeed) ? requestedSpeed : 1
+      );
+      return res.json(result);
+    } catch (err: unknown) {
+      const formatted = formatGroqError(err, 'Could not synthesize speech');
+      console.error('[/api/speech] Error:', formatted);
       return res.status(500).json({ error: formatted });
     }
   });
@@ -124,13 +144,13 @@ export function createApiApp(): express.Express {
       });
       return res.json(result);
     } catch (err: unknown) {
-      const formatted = formatGeminiError(err, 'Could not complete translation');
+      const formatted = formatGroqError(err, 'Could not complete translation');
       console.error('[/api/translate] Error:', formatted);
       return res.status(500).json({ error: formatted });
     }
   });
 
-  // Gemini AI Teaching Assistant endpoint
+  // Groq AI Teaching Assistant endpoint
   app.post('/api/tutor', async (req, res) => {
     try {
       const { question, history, studentLanguage, grade } = req.body ?? {};
@@ -145,7 +165,7 @@ export function createApiApp(): express.Express {
       });
       return res.json(result);
     } catch (err: unknown) {
-      const formatted = formatGeminiError(err, 'AI Tutor could not answer right now');
+      const formatted = formatGroqError(err, 'AI Tutor could not answer right now');
       console.error('[/api/tutor] Error:', formatted);
       return res.status(500).json({ error: formatted });
     }
@@ -169,7 +189,7 @@ export function createApiApp(): express.Express {
       });
       return res.json(result);
     } catch (err: unknown) {
-      const formatted = formatGeminiError(err, 'Could not generate content');
+      const formatted = formatGroqError(err, 'Could not generate content');
       console.error('[/api/generate-content] Error:', formatted);
       return res.status(500).json({ error: formatted });
     }
