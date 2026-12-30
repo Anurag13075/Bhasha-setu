@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { detectScriptLocale, pickBestIndianVoice } from './useSpeech';
 
 export type VoiceSessionStatus =
   | 'idle'
@@ -128,12 +129,14 @@ export function useGroqVoice() {
   const [isMuted, setIsMuted] = useState(false);
   const [liveUserCaption, setLiveUserCaption] = useState('');
   const [liveAiCaption, setLiveAiCaption] = useState('');
+  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
+  const [lastModel, setLastModel] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<VoiceTranscriptEntry[]>([]);
 
   // Core refs for zero-stale-closure audio and 60fps orb reactivity
   const configRef = useRef<VoiceSessionConfig>({
     language: 'Auto (Any Indian Language)',
-    voiceName: 'Zephyr',
+    voiceName: 'autumn',
     grade: 'Class 3',
     role: 'student',
   });
@@ -267,16 +270,25 @@ export function useGroqVoice() {
   }, []);
 
   const playWavReply = useCallback(
-    async (base64Audio: string | null, mimeType: string, fallbackText: string) => {
+    async (
+      base64Audio: string | null,
+      mimeType: string,
+      fallbackText: string,
+      speechLocale?: string
+    ) => {
       stopAllPlayback();
 
       if (!base64Audio) {
-        // Graceful fallback if TTS was unavailable: use browser speechSynthesis where available
+        // Instant native browser speech synthesis matched to the exact Indian language script
         if (typeof window !== 'undefined' && 'speechSynthesis' in window && fallbackText) {
+          const locale =
+            speechLocale || detectScriptLocale(fallbackText, configRef.current.language);
           setStatus('speaking');
           outputLevelRef.current = 0.42;
           const utter = new SpeechSynthesisUtterance(fallbackText);
-          utter.lang = 'hi-IN';
+          utter.lang = locale;
+          const voice = pickBestIndianVoice(locale);
+          if (voice) utter.voice = voice;
           utter.onend = () => {
             outputLevelRef.current = 0;
             setStatus('idle');
@@ -285,6 +297,7 @@ export function useGroqVoice() {
             outputLevelRef.current = 0;
             setStatus('idle');
           };
+          window.speechSynthesis.cancel();
           window.speechSynthesis.speak(utter);
           return;
         }
@@ -397,6 +410,9 @@ export function useGroqVoice() {
           replyText?: string;
           audioBase64?: string | null;
           audioMimeType?: string;
+          speechLocale?: string;
+          latencyMs?: number;
+          model?: string;
           error?: string;
         };
 
@@ -405,6 +421,9 @@ export function useGroqVoice() {
         }
 
         if (abortedRef.current) return;
+
+        if (typeof data.latencyMs === 'number') setLastLatencyMs(data.latencyMs);
+        if (typeof data.model === 'string') setLastModel(data.model);
 
         const heard = (data.userTranscript || payload.text || '').trim();
         const reply = (data.replyText || '').trim();
@@ -418,7 +437,12 @@ export function useGroqVoice() {
           appendTranscript('assistant', reply);
         }
 
-        await playWavReply(data.audioBase64 ?? null, data.audioMimeType || 'audio/wav', reply);
+        await playWavReply(
+          data.audioBase64 ?? null,
+          data.audioMimeType || 'audio/wav',
+          reply,
+          data.speechLocale
+        );
       } catch (err) {
         if (abortedRef.current) return;
         const msg =
@@ -836,6 +860,8 @@ export function useGroqVoice() {
     isMuted,
     liveUserCaption,
     liveAiCaption,
+    lastLatencyMs,
+    lastModel,
     transcripts,
     inputLevelRef,
     outputLevelRef,

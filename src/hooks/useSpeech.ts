@@ -29,7 +29,7 @@ type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 /**
  * Honestly distinguishes languages supported by browser Web Speech APIs
- * from low-resource Munda tribal languages (Ho, Mundari, Santhali).
+ * from low-resource tribal languages (Ho, Mundari, Santhali, Bodo).
  */
 export function isLanguageSpeechSupported(lang: LanguageName): boolean {
   const meta = getLanguageMeta(lang);
@@ -40,6 +40,56 @@ export function getSpeechLocale(lang: LanguageName): string | null {
   const meta = getLanguageMeta(lang);
   if (meta.isTribalBridge) return null;
   return meta.speechLocale ?? null;
+}
+
+/** Detects BCP-47 locale from Unicode script first, then language name. */
+export function detectScriptLocale(text: string, fallbackLang?: string): string {
+  if (/[\u0980-\u09FF]/.test(text)) {
+    return fallbackLang === 'Assamese' ? 'as-IN' : 'bn-IN';
+  }
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta-IN';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te-IN';
+  if (/[\u0A80-\u0AFF]/.test(text)) return 'gu-IN';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kn-IN';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'ml-IN';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'pa-IN';
+  if (/[\u0B00-\u0B7F]/.test(text)) return 'or-IN';
+  if (/[\u0600-\u06FF]/.test(text)) return 'ur-IN';
+  if (/[\u0900-\u097F]/.test(text)) {
+    return fallbackLang === 'Marathi'
+      ? 'mr-IN'
+      : fallbackLang === 'Nepali'
+        ? 'ne-NP'
+        : 'hi-IN';
+  }
+  if (fallbackLang) {
+    const meta = getLanguageMeta(fallbackLang as LanguageName);
+    if (meta?.speechLocale) return meta.speechLocale;
+  }
+  return 'en-IN';
+}
+
+function isPlainEnglishText(text: string): boolean {
+  const letters = text.match(/\p{L}/gu);
+  if (!letters || letters.length === 0) return false;
+  const latinCount = letters.filter((ch) => /[A-Za-z]/.test(ch)).length;
+  return latinCount / letters.length >= 0.85;
+}
+
+/** Picks the best matching installed browser voice for an Indian locale. */
+export function pickBestIndianVoice(locale: string): SpeechSynthesisVoice | undefined {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return undefined;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return undefined;
+  const target = locale.toLowerCase();
+  const base = target.split('-')[0];
+  return (
+    voices.find((v) => v.lang.toLowerCase() === target) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(`${base}-`)) ||
+    voices.find((v) => v.lang.toLowerCase() === base) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith('en-in')) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith('hi-'))
+  );
 }
 
 export function useBrowserSpeech(speechRate = 0.95) {
@@ -57,15 +107,55 @@ export function useBrowserSpeech(speechRate = 0.95) {
           .webkitSpeechRecognition
     );
 
-  const hasTTS = typeof window !== 'undefined' && typeof Audio !== 'undefined';
+  const hasBrowserTTS = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const hasTTS =
+    hasBrowserTTS || (typeof window !== 'undefined' && typeof Audio !== 'undefined');
 
   useEffect(() => {
     return () => {
       recognitionRef.current?.stop();
       audioRef.current?.pause();
       audioRef.current = null;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
+
+  const stopSpeaking = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
+  }, []);
+
+  const speakWithBrowser = useCallback(
+    (text: string, locale: string) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setIsSpeaking(false);
+        return false;
+      }
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = locale;
+      utter.rate = Math.max(0.7, Math.min(1.25, speechRate));
+      const voice = pickBestIndianVoice(locale);
+      if (voice) {
+        utter.voice = voice;
+      }
+      utter.onend = () => setIsSpeaking(false);
+      utter.onerror = () => setIsSpeaking(false);
+      setIsSpeaking(true);
+      window.speechSynthesis.speak(utter);
+      return true;
+    },
+    [speechRate]
+  );
 
   const startListening = useCallback(
     (
@@ -150,48 +240,60 @@ export function useBrowserSpeech(speechRate = 0.95) {
     setIsListening(false);
   }, []);
 
+  /**
+   * Hybrid zero-fail TTS:
+   * - For ALL Indian scripts (Hindi, Tamil, Bengali, Telugu, Marathi, etc.) or offline mode:
+   *   speaks instantaneously via browser SpeechSynthesis with exact Indic locale matching (0ms latency!).
+   * - For short English text online: uses Groq Orpheus WAV with seamless browser fallback.
+   */
   const speakText = useCallback(
-    (text: string, _lang: LanguageName) => {
+    (text: string, lang: LanguageName | string) => {
       setSpeechError(null);
-      if (!hasTTS) {
-        setSpeechError('Audio playback is not supported in this browser.');
+      const clean = text.trim();
+      if (!clean) return false;
+      stopSpeaking();
+
+      const locale = detectScriptLocale(clean, lang);
+
+      // Indian scripts & offline playback -> instant 0ms native browser voice
+      if (!isPlainEnglishText(clean) || !navigator.onLine || clean.length > 210) {
+        if (hasBrowserTTS) {
+          return speakWithBrowser(clean, locale);
+        }
+        setSpeechError('Speech playback is unavailable on this device.');
         return false;
       }
 
-      audioRef.current?.pause();
+      // Short English online -> Groq Orpheus studio voice with instant fallback
       const audio = new Audio();
       audioRef.current = audio;
       audio.onended = () => setIsSpeaking(false);
       audio.onerror = () => {
-        setIsSpeaking(false);
-        setSpeechError('Groq speech playback failed. Please try again.');
+        if (audioRef.current !== audio) return;
+        speakWithBrowser(clean, locale);
       };
 
-      requestSpeechAudio({ text, speed: speechRate })
-        .then(({ audioBase64, mimeType }) => {
+      setIsSpeaking(true);
+      requestSpeechAudio({ text: clean, voiceName: 'autumn', speed: speechRate })
+        .then(({ audioBase64, mimeType, speechLocale, ttsUnavailable }) => {
           if (audioRef.current !== audio) return;
+          if (!audioBase64 || ttsUnavailable) {
+            audioRef.current = null;
+            speakWithBrowser(clean, speechLocale || locale);
+            return;
+          }
           audio.src = `data:${mimeType};base64,${audioBase64}`;
           return audio.play();
         })
-        .catch((err: unknown) => {
+        .catch(() => {
           if (audioRef.current !== audio) return;
-          setIsSpeaking(false);
-          setSpeechError(err instanceof Error ? err.message : 'Could not generate Groq speech.');
+          audioRef.current = null;
+          speakWithBrowser(clean, locale);
         });
-      setIsSpeaking(true);
       return true;
     },
-    [hasTTS, speechRate]
+    [hasBrowserTTS, speakWithBrowser, speechRate, stopSpeaking]
   );
-
-  const stopSpeaking = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = '';
-      audioRef.current = null;
-    }
-    setIsSpeaking(false);
-  }, []);
 
   return {
     hasSTT,

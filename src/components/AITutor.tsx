@@ -10,9 +10,11 @@ import {
   Mic,
   MicOff,
   Share2,
+  Sparkles,
   Trash2,
   Volume2,
   WifiOff,
+  Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { APP_IMAGES } from '../data/assets';
@@ -38,6 +40,7 @@ interface AITutorProps {
   onSaveLesson: (lesson: SavedLesson) => void;
   onShareCard: (card: ShareCardData) => void;
   onOpenVoiceMode: () => void;
+  onOpenPrism?: () => void;
 }
 
 const STARTER_CARDS = [
@@ -73,6 +76,7 @@ export const AITutor: React.FC<AITutorProps> = ({
   onSaveLesson,
   onShareCard,
   onOpenVoiceMode,
+  onOpenPrism,
 }) => {
   const isOnline = useOnlineStatus();
   const t = getTranslations(profile.uiLanguage);
@@ -344,8 +348,16 @@ export const AITutor: React.FC<AITutorProps> = ({
                     <>
                       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EEF0EC] pb-4">
                         <div>
-                          <p className="text-xs font-medium text-[#B85D3B]">
-                            Bhasha Setu · {msg.language || studentLang}
+                          <p className="text-xs font-medium text-[#B85D3B] flex flex-wrap items-center gap-2">
+                            <span>
+                              Bhasha Setu · {msg.structured.detectedLanguage || msg.language || studentLang}
+                            </span>
+                            {typeof msg.structured.latencyMs === 'number' && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#111315] px-2 py-0.5 text-[10px] font-mono text-[#99BEFF]">
+                                <Zap className="w-2.5 h-2.5" aria-hidden="true" />
+                                {msg.structured.latencyMs} ms
+                              </span>
+                            )}
                           </p>
                           <h2 className="mt-1 font-display text-2xl font-semibold text-[#202923]">
                             {msg.structured.title}
@@ -477,6 +489,17 @@ export const AITutor: React.FC<AITutorProps> = ({
                         )}
 
                         <div className="flex flex-wrap items-center gap-2">
+                          {onOpenPrism && (
+                            <button
+                              type="button"
+                              onClick={onOpenPrism}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[#B85D3B]/35 bg-[#FBF1EC] px-3.5 py-2 text-xs font-medium text-[#B85D3B] hover:bg-[#F5E4DC] min-h-[38px]"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Open Concept Prism</span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleSaveTutorLesson(msg)}

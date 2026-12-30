@@ -13,6 +13,7 @@ export interface AppLanguageMeta {
 export const ALL_APP_LANGUAGES: AppLanguageMeta[] = [
   { id: 'English', label: 'English', native: 'English', greeting: 'Hello', region: 'Pan-India', speechLocale: 'en-IN' },
   { id: 'Hindi', label: 'Hindi', native: 'हिन्दी', greeting: 'नमस्ते', region: 'North & Central India', speechLocale: 'hi-IN' },
+  { id: 'Hinglish', label: 'Hinglish', native: 'Hinglish', greeting: 'Namaste', region: 'Everyday Roman Hindi', speechLocale: 'hi-IN' },
   { id: 'Bengali', label: 'Bengali', native: 'বাংলা', greeting: 'নমস্কার', region: 'West Bengal & Tripura', speechLocale: 'bn-IN' },
   { id: 'Tamil', label: 'Tamil', native: 'தமிழ்', greeting: 'வணக்கம்', region: 'Tamil Nadu', speechLocale: 'ta-IN' },
   { id: 'Telugu', label: 'Telugu', native: 'తెలుగు', greeting: 'నమస్కారం', region: 'Andhra Pradesh & Telangana', speechLocale: 'te-IN' },
@@ -22,7 +23,23 @@ export const ALL_APP_LANGUAGES: AppLanguageMeta[] = [
   { id: 'Malayalam', label: 'Malayalam', native: 'മലയാളം', greeting: 'നമസ്കാരം', region: 'Kerala', speechLocale: 'ml-IN' },
   { id: 'Punjabi', label: 'Punjabi', native: 'ਪੰਜਾਬੀ', greeting: 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ', region: 'Punjab', speechLocale: 'pa-IN' },
   { id: 'Odia', label: 'Odia', native: 'ଓଡ଼ିଆ', greeting: 'ନମସ୍କାର', region: 'Odisha', speechLocale: 'or-IN' },
+  { id: 'Assamese', label: 'Assamese', native: 'অসমীয়া', greeting: 'নমস্কাৰ', region: 'Assam & Northeast', speechLocale: 'as-IN' },
   { id: 'Urdu', label: 'Urdu', native: 'اردو', greeting: 'آداب', region: 'Pan-India', speechLocale: 'ur-IN' },
+  { id: 'Sanskrit', label: 'Sanskrit', native: 'संस्कृतम्', greeting: 'नमः', region: 'Classical Pan-India', speechLocale: 'hi-IN' },
+  { id: 'Maithili', label: 'Maithili', native: 'मैथिली', greeting: 'प्रणाम', region: 'Bihar & Jharkhand', speechLocale: 'hi-IN' },
+  { id: 'Bhojpuri', label: 'Bhojpuri', native: 'भोजपुरी', greeting: 'प्रणाम', region: 'Bihar, UP & Jharkhand', speechLocale: 'hi-IN' },
+  { id: 'Dogri', label: 'Dogri', native: 'डोगरी', greeting: 'नमस्ते', region: 'Jammu & Kashmir', speechLocale: 'hi-IN' },
+  { id: 'Konkani', label: 'Konkani', native: 'कोंकणी', greeting: 'देव बरें करूं', region: 'Goa & Konkan Coast', speechLocale: 'mr-IN' },
+  { id: 'Nepali', label: 'Nepali', native: 'नेपाली', greeting: 'नमस्ते', region: 'Sikkim & Darjeeling', speechLocale: 'ne-NP' },
+  { id: 'Kashmiri', label: 'Kashmiri', native: 'कॉशुर / کٲشُر', greeting: 'आदाब', region: 'Jammu & Kashmir', speechLocale: 'ur-IN' },
+  { id: 'Sindhi', label: 'Sindhi', native: 'सिंधी / سنڌي', greeting: 'झूलेलाल', region: 'Pan-India', speechLocale: 'ur-IN' },
+  { id: 'Bodo', label: 'Bodo', native: 'बड़ो (बर\')', greeting: 'खुलुमबाय', region: 'Assam (Bodoland)', isTribalBridge: true },
+  { id: 'Manipuri', label: 'Manipuri', native: 'মৈতৈলোন্', greeting: 'খুরুমজরি', region: 'Manipur', speechLocale: 'bn-IN' },
+  { id: 'Nagpuri', label: 'Nagpuri', native: 'नागपुरी / सादरी', greeting: 'जोहार', region: 'Jharkhand', speechLocale: 'hi-IN' },
+  { id: 'Chhattisgarhi', label: 'Chhattisgarhi', native: 'छत्तीसगढ़ी', greeting: 'जय जोहार', region: 'Chhattisgarh', speechLocale: 'hi-IN' },
+  { id: 'Rajasthani', label: 'Rajasthani', native: 'राजस्थानी', greeting: 'खम्मा घणी', region: 'Rajasthan', speechLocale: 'hi-IN' },
+  { id: 'Haryanavi', label: 'Haryanavi', native: 'हरियाणवी', greeting: 'राम-राम', region: 'Haryana', speechLocale: 'hi-IN' },
+  { id: 'Tulu', label: 'Tulu', native: 'ತುಳು', greeting: 'ನಮಸ್ಕಾರ', region: 'Coastal Karnataka & Kerala', speechLocale: 'kn-IN' },
   { id: 'Ho', label: 'Ho', native: 'हो (𑢹𑣉)', greeting: 'जोहार', region: 'Singhbhum, Jharkhand', isTribalBridge: true },
   { id: 'Mundari', label: 'Mundari', native: 'मुंडारी', greeting: 'जोहार', region: 'Khunti & Ranchi, Jharkhand', isTribalBridge: true },
   { id: 'Santhali', label: 'Santhali', native: 'संताली (ᱥᱟᱱᱛᱟᱲᱤ)', greeting: 'जोहार (ᱡᱚᱦᱟᱨ)', region: 'Santhal Pargana, Jharkhand', isTribalBridge: true },
@@ -38,6 +55,7 @@ export interface UIStrings {
   signUp: string;
   signOut: string;
   navHome: string;
+  navPrism: string;
   navTutor: string;
   navClassroom: string;
   navTranslator: string;
@@ -75,6 +93,7 @@ const EN: UIStrings = {
   signUp: 'Sign up',
   signOut: 'Sign out',
   navHome: 'Home',
+  navPrism: 'Concept Prism',
   navTutor: 'AI Tutor',
   navClassroom: 'Live Classroom',
   navTranslator: 'Translate',
@@ -114,6 +133,7 @@ const TRANSLATIONS: Partial<Record<AppLanguage, Partial<UIStrings>>> = {
     signUp: 'साइन अप',
     signOut: 'लॉग आउट',
     navHome: 'होम',
+    navPrism: 'सेतु प्रिज्म',
     navTutor: 'एआई ट्यूटर',
     navClassroom: 'लाइव कक्षा',
     navTranslator: 'अनुवाद स्टूडियो',

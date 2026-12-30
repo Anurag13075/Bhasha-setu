@@ -13,6 +13,7 @@ import {
   Menu,
   Mic,
   Settings,
+  Sparkles,
   Wifi,
   WifiOff,
   X,
@@ -56,6 +57,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
+    { route: 'prism', label: t.navPrism, icon: Sparkles },
     { route: 'tutor', label: t.navTutor, icon: GraduationCap },
     { route: 'home', label: t.navHome, icon: Home },
     { route: 'classroom', label: t.navClassroom, icon: Mic },
@@ -433,13 +435,13 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           <button
             type="button"
-            onClick={() => handleSelect('home')}
+            onClick={() => handleSelect('prism')}
             className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium h-full ${
-              activeRoute === 'home' ? 'text-[#174D38]' : 'text-[#526057]'
+              activeRoute === 'prism' ? 'text-[#174D38]' : 'text-[#526057]'
             }`}
           >
-            <Home className="w-5 h-5" aria-hidden="true" />
-            <span className="truncate max-w-[64px]">{t.navHome}</span>
+            <Sparkles className="w-5 h-5" aria-hidden="true" />
+            <span className="truncate max-w-[64px]">Prism</span>
           </button>
 
           <button

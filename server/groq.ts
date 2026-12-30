@@ -1,64 +1,4 @@
-import { getGroqApiKey } from './env.ts';
-
-const MODEL = 'llama-3.3-70b-versatile';
-const Type = {
-  OBJECT: 'object',
-  STRING: 'string',
-  ARRAY: 'array',
-  INTEGER: 'integer',
-  BOOLEAN: 'boolean',
-} as const;
-
-interface GroqCompletionResponse {
-  model?: string;
-  choices?: Array<{ message?: { content?: unknown } }>;
-  error?: { message?: string };
-}
-
-async function generateWithGroq(
-  apiKey: string,
-  params: {
-    contents: string;
-    systemInstruction: string;
-    responseSchema: Record<string, unknown>;
-  }
-) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
-  try {
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [
-          {
-            role: 'system',
-            content: `${params.systemInstruction}\n\nReturn only valid JSON matching this schema:\n${JSON.stringify(params.responseSchema)}`,
-          },
-          { role: 'user', content: params.contents },
-        ],
-        response_format: { type: 'json_object' },
-        temperature: 0.2,
-      }),
-    });
-    const data = (await response.json()) as GroqCompletionResponse;
-    if (!response.ok) {
-      throw new Error(data.error?.message || `Groq API returned status ${response.status}.`);
-    }
-    const text = data.choices?.[0]?.message?.content;
-    if (typeof text !== 'string' || !text.trim()) {
-      throw new Error('Groq returned an empty response.');
-    }
-    return { response: { text }, model: data.model || MODEL };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+import { callGroqJson } from './groqClient.ts';
 
 export interface TranslationPayload {
   text: string;
@@ -83,330 +23,304 @@ export interface ContentGeneratorPayload {
   studentLanguage: string;
 }
 
-const TRIBAL_LANGUAGES = new Set(['Ho', 'Mundari', 'Santhali']);
+export interface ConceptPrismPayload {
+  input: string;
+  targetLanguage: string;
+  regionContext: string;
+  grade: string;
+}
+
+const LOW_RESOURCE_LANGUAGES = new Set([
+  'Ho',
+  'Mundari',
+  'Santhali',
+  'Bodo',
+  'Dogri',
+  'Manipuri',
+  'Konkani',
+  'Maithili',
+  'Kashmiri',
+  'Sindhi',
+  'Tulu',
+  'Nagpuri',
+  'Chhattisgarhi',
+]);
+
+const TRIBAL_LANGUAGES = new Set(['Ho', 'Mundari', 'Santhali', 'Bodo']);
+
+const FAST_MAJOR_LANGS = new Set(['English', 'Hindi', 'Hinglish']);
 
 export async function translateClassroomTurn(payload: TranslationPayload) {
-  const startedAt = Date.now();
-  const apiKey = getGroqApiKey();
-  if (!apiKey) {
-    throw new Error('GROQ_API_KEY is not configured on the server.');
-  }
-
   const involvesTribal =
     TRIBAL_LANGUAGES.has(payload.sourceLang) || TRIBAL_LANGUAGES.has(payload.targetLang);
+  const involvesLowResource =
+    LOW_RESOURCE_LANGUAGES.has(payload.sourceLang) ||
+    LOW_RESOURCE_LANGUAGES.has(payload.targetLang);
+  const useFastLane =
+    payload.sourceLang === 'English' &&
+    payload.targetLang === 'Hindi' &&
+    payload.text.length < 180;
 
-  const systemInstruction = `You are Bhasha Setu's multilingual education bridge assistant across India (Hindi, English, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu, plus Jharkhand tribal languages Ho, Mundari, and Santhali).
-CRITICAL LINGUISTIC HONESTY RULES:
-1. For major Indian languages (Hindi, English, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu), provide accurate, natural, learner-friendly translations in the native script with confidence "high".
-2. Ho, Mundari, and Santhali are low-resource Munda/Austroasiatic languages with regional dialect variations across Jharkhand (Singhbhum, Khunti, Ranchi, Dumka, Santhal Pargana).
-3. NEVER invent fake words or pretend 100% fluency when translating into or out of Ho, Mundari, or Santhali.
-4. When translating involving Ho, Mundari, or Santhali:
-   - Use well-attested vocabulary and simple classroom phrasing in Devanagari/Latin phonetic script (and Ol Chiki where genuinely known for Santhali).
-   - If any part of the sentence cannot be reliably translated into ${payload.targetLang}, state that clearly, provide a simple Hindi/concept bridge, and mark confidence as "low" or "medium" with an explicit, respectful linguisticWarning advising verification by a local teacher or native speaker.
-   - Keep tone warm, respectful, and suited to teachers and learners.`;
+  const system = `You are Bhasha Setu's pan-Indian classroom translation bridge supporting all 22 Eighth Schedule Indian languages, regional languages (Bhojpuri, Nagpuri, Chhattisgarhi, Rajasthani, Haryanavi, Tulu), Hinglish/Tanglish/Romanized Indian input, and Jharkhand tribal languages (Ho, Mundari, Santhali).
+RULES:
+- Auto-detect the true input language/script if the user types Hinglish, Romanized Indian language, or another Indian language.
+- For major languages, translate naturally in native script with confidence "high".
+- For low-resource/tribal languages (${payload.sourceLang}/${payload.targetLang}), NEVER fabricate unknown words. Use well-attested everyday terms (plus Ol Chiki for Santhali where known), provide a simple Hindi bridge, set confidence to "medium" or "low", and write a respectful linguisticWarning advising local native-speaker verification.
+Return ONLY valid JSON with exact keys:
+{"translatedText":"","phoneticGuide":"","simpleHindiBridge":"","confidence":"high|medium|low","linguisticWarning":"","keyTerms":[{"source":"","target":"","meaning":""}]}`;
 
-  const userPrompt = `Translate the following primary-school classroom utterance.
-Source language: ${payload.sourceLang}
-Target language: ${payload.targetLang}
-Classroom context: ${payload.context || 'General primary school classroom dialogue'}
-Text: """${payload.text}"""`;
+  const prompt = `Translate for classroom use (${payload.context || 'General education'}):
+Source: ${payload.sourceLang}
+Target: ${payload.targetLang}
+Text: """${payload.text}"""
+(Max 3 keyTerms.)`;
 
-  const { response, model } = await generateWithGroq(apiKey, {
-    contents: userPrompt,
-    systemInstruction,
-    responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          translatedText: {
-            type: Type.STRING,
-            description: 'Translated text in the target language (with Devanagari or standard script).',
-          },
-          phoneticGuide: {
-            type: Type.STRING,
-            description: 'Simple Romanized pronunciation guide to help teachers read aloud.',
-          },
-          simpleHindiBridge: {
-            type: Type.STRING,
-            description: 'Very simple everyday Hindi equivalent so teacher and student share a clear anchor.',
-          },
-          confidence: {
-            type: Type.STRING,
-            description: 'One of: high, medium, low.',
-          },
-          linguisticWarning: {
-            type: Type.STRING,
-            description:
-              'Required honesty note if Ho, Mundari, or Santhali is involved, noting dialect variation or need for native-speaker verification. Empty string if Hindi/English high-confidence.',
-          },
-          keyTerms: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                source: { type: Type.STRING },
-                target: { type: Type.STRING },
-                meaning: { type: Type.STRING },
-              },
-              required: ['source', 'target', 'meaning'],
-            },
-            description: 'Up to 3 helpful vocabulary bridge terms from this utterance.',
-          },
-        },
-        required: [
-          'translatedText',
-          'phoneticGuide',
-          'simpleHindiBridge',
-          'confidence',
-          'linguisticWarning',
-          'keyTerms',
-        ],
-      },
+  const { data, model, latencyMs } = await callGroqJson<Record<string, unknown>>({
+    lane: useFastLane ? 'fast' : 'indic',
+    system,
+    prompt,
+    temperature: 0.15,
+    maxTokens: 700,
+    timeoutMs: 14000,
   });
 
-  const rawText = (response.text ?? '{}').trim();
-  const parsed = JSON.parse(rawText);
-  const latencyMs = Date.now() - startedAt;
-
-  // Enforce mandatory verification warning for low-resource tribal languages even if model left it brief
-  if (involvesTribal && (!parsed.linguisticWarning || parsed.linguisticWarning.trim().length < 10)) {
-    parsed.linguisticWarning =
-      `${payload.targetLang === 'Hindi' ? payload.sourceLang : payload.targetLang} has regional dialect differences across Jharkhand. Please verify AI-assisted phrasing with a native speaker or local community teacher.`;
-  }
-  if (involvesTribal && parsed.confidence === 'high') {
-    parsed.confidence = 'medium';
+  if (involvesTribal) {
+    const warn = typeof data.linguisticWarning === 'string' ? data.linguisticWarning.trim() : '';
+    if (warn.length < 10) {
+      data.linguisticWarning = `${
+        TRIBAL_LANGUAGES.has(payload.targetLang) ? payload.targetLang : payload.sourceLang
+      } has regional dialect differences across India. Please verify AI-assisted phrasing with a native speaker or local community teacher.`;
+    }
+    if (data.confidence === 'high') {
+      data.confidence = 'medium';
+    }
+  } else if (involvesLowResource && data.confidence === 'high') {
+    data.confidence = 'medium';
   }
 
   return {
-    ...parsed,
+    translatedText: String(data.translatedText || ''),
+    phoneticGuide: String(data.phoneticGuide || ''),
+    simpleHindiBridge: String(data.simpleHindiBridge || ''),
+    confidence: String(data.confidence || (involvesTribal ? 'medium' : 'high')),
+    linguisticWarning: String(data.linguisticWarning || ''),
+    keyTerms: Array.isArray(data.keyTerms) ? data.keyTerms.slice(0, 3) : [],
     latencyMs,
     model,
   };
 }
 
 export async function askBhashaTutor(payload: TutorPayload) {
-  const startedAt = Date.now();
-  const apiKey = getGroqApiKey();
-  if (!apiKey) {
-    throw new Error('GROQ_API_KEY is not configured on the server.');
-  }
-
+  const isAuto = payload.studentLanguage.startsWith('Auto');
   const involvesTribal = TRIBAL_LANGUAGES.has(payload.studentLanguage);
+  const useFastLane = FAST_MAJOR_LANGS.has(payload.studentLanguage) && !isAuto;
 
-  const systemInstruction = `You are Bhasha Setu AI Tutor — a warm, world-class, patient teacher for learners across India (Level: ${payload.grade}).
-Your pedagogical rules:
-1. Explain concepts in crystal-clear, joyful, age-appropriate language broken into 3–4 short steps.
-2. Always use relatable everyday Indian examples (monsoon rain over paddy fields, sharing chapatis/rotis for fractions, mangoes falling from trees for gravity, sal trees, village wells, markets, trains, sunlight on green leaves).
-3. Provide a clear Hindi explanation (Devanagari) in simpleAnswerHindi AND a clear English explanation in simpleAnswerEnglish.
-4. For the learner's preferred language (${payload.studentLanguage}):
-   ${
-     involvesTribal
-       ? `- Provide a warm mother-tongue bridge summary in motherTongueBridge and 3–4 key vocabulary words ONLY using well-attested vocabulary. NEVER fabricate unknown ${payload.studentLanguage} words; if a scientific word has no direct attested equivalent, keep the simple Hindi term and explicitly fill verificationNote explaining that a local teacher should confirm ${payload.studentLanguage} dialect phrasing.`
-       : payload.studentLanguage === 'English' || payload.studentLanguage === 'Hindi'
-         ? `- Provide a warm, memorable summary in ${payload.studentLanguage} inside motherTongueBridge and key bilingual vocabulary terms in glossary. Keep verificationNote empty string.`
-         : `- Provide a fluent, natural, native-script explanation in ${payload.studentLanguage} inside motherTongueBridge, and populate glossary motherTongue terms in authentic ${payload.studentLanguage} script. Keep verificationNote empty string.`
-   }
-5. Avoid fabricated facts. Be scientifically accurate while staying clear and approachable for ${payload.grade}.
-6. Include 3 natural follow-up questions a curious learner would ask next, plus a short WhatsApp-ready takeaway (max 2 sentences).`;
+  const langRule = isAuto
+    ? 'Detect whichever Indian language, script, or Romanized Hinglish/Tanglish the learner wrote in, and put the main warm explanation in motherTongueBridge in THAT EXACT language and script.'
+    : involvesTribal
+      ? `Provide a warm ${payload.studentLanguage} bridge in motherTongueBridge using ONLY well-attested vocabulary (Johar, Singi, Da'/Dag, Daru/Dare, Hasa, Gama, etc.) woven gently into simple Hindi. Never invent fake words. Set verificationNote explaining local dialect verification is recommended.`
+      : `Write motherTongueBridge naturally in authentic ${payload.studentLanguage} script (and Hinglish/Romanized only if the learner asked in Hinglish). Leave verificationNote empty string.`;
+
+  const system = `You are Bhasha Setu AI Tutor — an unforgettable, warm teacher for learners across India (Level: ${payload.grade}).
+You can answer questions asked in ANY Indian language (all 22 scheduled languages, Bhojpuri, Nagpuri, Chhattisgarhi, Rajasthani, Haryanavi, Tulu, Ho, Mundari, Santhali, Hinglish, Tanglish, or English).
+RULES:
+1. ${langRule}
+2. Keep every field crisp, accurate, and fast to read (3 short steps, vivid everyday Indian examples like monsoon clouds, chapatis/rotis, cricket, sal trees, village markets, Mumbai trains).
+3. Populate simpleAnswerHindi (Devanagari, 1-2 sentences) AND simpleAnswerEnglish (1-2 sentences).
+4. Include 3 glossary items, 3 natural followUpQuestions, and a 2-sentence whatsappTakeaway.
+Return ONLY valid JSON with exact keys:
+{"detectedLanguage":"","title":"","simpleAnswerHindi":"","simpleAnswerEnglish":"","motherTongueBridge":"","steps":[{"stepTitle":"","explanationEn":"","explanationHi":""}],"indianExample":"","glossary":[{"concept":"","hindi":"","motherTongue":"","needsVerification":false}],"followUpQuestions":[""],"whatsappTakeaway":"","verificationNote":""}`;
 
   const historyContext = (payload.history ?? [])
-    .slice(-6)
+    .slice(-4)
     .map((m) => `${m.role === 'user' ? 'Student' : 'Tutor'}: ${m.text}`)
     .join('\n');
 
-  const prompt = `${historyContext ? `Previous conversation:\n${historyContext}\n\n` : ''}Learner's question: ${payload.question}
-Learner's preferred language: ${payload.studentLanguage}
-Grade level: ${payload.grade}`;
+  const prompt = `${historyContext ? `Recent chat:\n${historyContext}\n\n` : ''}Question: ${payload.question}
+Preferred language: ${payload.studentLanguage}
+Level: ${payload.grade}`;
 
-  const { response, model } = await generateWithGroq(apiKey, {
-    contents: prompt,
-    systemInstruction,
-    responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING, description: 'Short engaging lesson title.' },
-          simpleAnswerHindi: {
-            type: Type.STRING,
-            description: 'Warm, direct 2-sentence answer in simple Hindi (Devanagari).',
-          },
-          simpleAnswerEnglish: {
-            type: Type.STRING,
-            description: 'Clear 2-sentence answer in simple English.',
-          },
-          motherTongueBridge: {
-            type: Type.STRING,
-            description:
-              'Short mother-tongue bridge note or greeting/key explanation tailored to the student language.',
-          },
-          steps: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                stepTitle: { type: Type.STRING },
-                explanationEn: { type: Type.STRING },
-                explanationHi: { type: Type.STRING },
-              },
-              required: ['stepTitle', 'explanationEn', 'explanationHi'],
-            },
-            description: '3 to 4 bite-sized learning steps.',
-          },
-          indianExample: {
-            type: Type.STRING,
-            description: 'A vivid everyday Indian/Jharkhand example children immediately recognize.',
-          },
-          glossary: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                concept: { type: Type.STRING },
-                hindi: { type: Type.STRING },
-                motherTongue: { type: Type.STRING },
-                needsVerification: { type: Type.BOOLEAN },
-              },
-              required: ['concept', 'hindi', 'motherTongue', 'needsVerification'],
-            },
-          },
-          followUpQuestions: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          whatsappTakeaway: {
-            type: Type.STRING,
-            description: 'Concise bilingual family-friendly takeaway suitable for a WhatsApp learning card.',
-          },
-          verificationNote: {
-            type: Type.STRING,
-            description: 'Honest note when Ho/Mundari/Santhali terms need local verification.',
-          },
-        },
-        required: [
-          'title',
-          'simpleAnswerHindi',
-          'simpleAnswerEnglish',
-          'motherTongueBridge',
-          'steps',
-          'indianExample',
-          'glossary',
-          'followUpQuestions',
-          'whatsappTakeaway',
-          'verificationNote',
-        ],
-      },
+  const { data, model, latencyMs } = await callGroqJson<Record<string, unknown>>({
+    lane: useFastLane ? 'fast' : 'indic',
+    system,
+    prompt,
+    temperature: 0.3,
+    maxTokens: 1100,
+    timeoutMs: 16000,
   });
 
-  const parsed = JSON.parse((response.text ?? '{}').trim());
+  if (involvesTribal && (!data.verificationNote || String(data.verificationNote).trim().length < 8)) {
+    data.verificationNote = `${payload.studentLanguage} dialect terms should be verified with a local native-speaking teacher.`;
+  }
+
   return {
-    ...parsed,
-    latencyMs: Date.now() - startedAt,
+    detectedLanguage: String(data.detectedLanguage || payload.studentLanguage),
+    title: String(data.title || 'Bhasha Setu Lesson'),
+    simpleAnswerHindi: String(data.simpleAnswerHindi || ''),
+    simpleAnswerEnglish: String(data.simpleAnswerEnglish || ''),
+    motherTongueBridge: String(data.motherTongueBridge || ''),
+    steps: Array.isArray(data.steps) ? data.steps.slice(0, 4) : [],
+    indianExample: String(data.indianExample || ''),
+    glossary: Array.isArray(data.glossary) ? data.glossary.slice(0, 4) : [],
+    followUpQuestions: Array.isArray(data.followUpQuestions) ? data.followUpQuestions.slice(0, 3) : [],
+    whatsappTakeaway: String(data.whatsappTakeaway || ''),
+    verificationNote: String(data.verificationNote || ''),
+    latencyMs,
+    model,
+  };
+}
+
+export async function generateConceptPrism(payload: ConceptPrismPayload) {
+  const isAuto = payload.targetLanguage.startsWith('Auto');
+  const involvesTribal = TRIBAL_LANGUAGES.has(payload.targetLanguage);
+  const useFastLane =
+    !isAuto &&
+    !involvesTribal &&
+    payload.targetLanguage === 'English' &&
+    payload.input.length < 120;
+
+  const targetRule = isAuto
+    ? 'Auto-detect the input Indian language/script/Hinglish and build the bridge in THAT language (with simple Hindi & English anchors).'
+    : involvesTribal
+      ? `Target is ${payload.targetLanguage} (a low-resource Indian/tribal language). NEVER fabricate unknown technical words. Weave attested ${payload.targetLanguage} words gently with crystal-clear simple Hindi scaffolding, mark needsVerification=true on uncertain terms, and write a respectful linguisticWarning.`
+      : `Target language is ${payload.targetLanguage}. Write classroomBridge, registers.homeVoice, registers.classroomVoice, and oralCheckQuestion naturally in authentic ${payload.targetLanguage} script (plus phoneticGuide so anyone can read it aloud).`;
+
+  const system = `You are Bhasha Setu's "Concept Prism" — India's pedagogical & cultural concept transcreation engine.
+Your mission is to PROVE Bhasha Setu is fundamentally different from Google Translate:
+Google Translate swaps words literally and loses culture, pedagogy, register, and misconceptions.
+You transform ANY Indian-language question, idiom, textbook line, or academic concept into a 5-lens learning bridge.
+
+${targetRule}
+Cultural region lens: ${payload.regionContext}.
+Learner level: ${payload.grade}.
+
+Rules:
+- Keep every field sharp, vivid, accurate, and memorable for a live classroom or college professor demo!
+- literalMachineTranslation: show the stiff, word-for-word Google-Translate-style output in the target language (or Hindi if English input).
+- whyLiteralFails: 1 crisp sentence explaining what literal translation loses (culture, nuance, intuition, or dialect).
+- classroomBridge: the warm, unforgettable transcreated explanation in the target language.
+- culturalAnalogy: ground the idea in a REAL everyday Indian image from ${payload.regionContext}.
+- registers: show the exact SAME concept in 3 distinct Indian voices:
+  * homeVoice (grandmother/everyday colloquial warmth)
+  * classroomVoice (NCERT/NEP 2020 blackboard clarity)
+  * examVoice (crisp viva/academic definition with key English/formal terms)
+- bridgeSteps: 3 anchor words connecting Mother Tongue → Hindi Link → Formal Academic English.
+- misconceptionTrap: #1 mistake Indian students actually make on this concept + the clear fix.
+- oralCheckQuestion: 1 fast question a teacher can ask out loud right now + expected answer.
+
+Return ONLY valid JSON with exact keys:
+{"detectedLanguage":"","conceptTitle":"","literalMachineTranslation":"","whyLiteralFails":"","classroomBridge":"","phoneticGuide":"","culturalAnalogy":{"region":"","title":"","story":"","connection":""},"registers":{"homeVoice":"","classroomVoice":"","examVoice":""},"bridgeSteps":[{"motherTongueTerm":"","phonetic":"","linkTermHi":"","academicTermEn":"","note":"","needsVerification":false}],"misconceptionTrap":{"wrongIdea":"","correction":""},"oralCheckQuestion":{"question":"","expectedAnswer":""},"confidence":"high|medium|low","linguisticWarning":""}`;
+
+  const prompt = `Transform this into a Concept Prism 5-lens bridge:
+Input: """${payload.input}"""
+Target Language: ${payload.targetLanguage}
+Indian Cultural Region: ${payload.regionContext}
+Learner Level: ${payload.grade}`;
+
+  const { data, model, latencyMs } = await callGroqJson<Record<string, unknown>>({
+    lane: useFastLane ? 'fast' : 'indic',
+    system,
+    prompt,
+    temperature: 0.35,
+    maxTokens: 1450,
+    timeoutMs: 18000,
+  });
+
+  if (involvesTribal) {
+    const warn = typeof data.linguisticWarning === 'string' ? data.linguisticWarning.trim() : '';
+    if (warn.length < 10) {
+      data.linguisticWarning = `${payload.targetLanguage} has rich regional dialect variations. AI-assisted anchors are paired with simple Hindi scaffolding — verify with a native community teacher.`;
+    }
+    if (data.confidence === 'high') {
+      data.confidence = 'medium';
+    }
+  }
+
+  const analogy = (data.culturalAnalogy as Record<string, unknown>) || {};
+  const registers = (data.registers as Record<string, unknown>) || {};
+  const trap = (data.misconceptionTrap as Record<string, unknown>) || {};
+  const oral = (data.oralCheckQuestion as Record<string, unknown>) || {};
+
+  return {
+    detectedLanguage: String(data.detectedLanguage || payload.targetLanguage),
+    conceptTitle: String(data.conceptTitle || payload.input.slice(0, 60)),
+    literalMachineTranslation: String(data.literalMachineTranslation || ''),
+    whyLiteralFails: String(data.whyLiteralFails || ''),
+    classroomBridge: String(data.classroomBridge || ''),
+    phoneticGuide: String(data.phoneticGuide || ''),
+    culturalAnalogy: {
+      region: String(analogy.region || payload.regionContext),
+      title: String(analogy.title || ''),
+      story: String(analogy.story || ''),
+      connection: String(analogy.connection || ''),
+    },
+    registers: {
+      homeVoice: String(registers.homeVoice || ''),
+      classroomVoice: String(registers.classroomVoice || ''),
+      examVoice: String(registers.examVoice || ''),
+    },
+    bridgeSteps: Array.isArray(data.bridgeSteps) ? data.bridgeSteps.slice(0, 4) : [],
+    misconceptionTrap: {
+      wrongIdea: String(trap.wrongIdea || ''),
+      correction: String(trap.correction || ''),
+    },
+    oralCheckQuestion: {
+      question: String(oral.question || ''),
+      expectedAnswer: String(oral.expectedAnswer || ''),
+    },
+    confidence: String(data.confidence || (involvesTribal ? 'medium' : 'high')),
+    linguisticWarning: String(data.linguisticWarning || ''),
+    latencyMs,
     model,
   };
 }
 
 export async function generateEducationalContent(payload: ContentGeneratorPayload) {
-  const startedAt = Date.now();
-  const apiKey = getGroqApiKey();
-  if (!apiKey) {
-    throw new Error('GROQ_API_KEY is not configured on the server.');
-  }
-
   const involvesTribal = TRIBAL_LANGUAGES.has(payload.studentLanguage);
 
-  const systemInstruction = `You are an expert Indian primary education curriculum designer creating bilingual classroom materials for Jharkhand government and rural primary schools (NEP 2020 mother-tongue multilingual pedagogy).
+  const system = `You are an expert Indian curriculum designer creating bilingual classroom materials aligned with NEP 2020 mother-tongue pedagogy.
 Rules:
-1. Produce structured, classroom-ready, printable material tailored to ${payload.grade} in ${payload.subject}.
-2. Teaching language: ${payload.teachingLanguage}. Student mother tongue: ${payload.studentLanguage}.
-3. Use grounded Indian examples (local flora, village life, markets, rivers, monsoon, festivals).
-4. LINGUISTIC INTEGRITY: For Ho, Mundari, or Santhali, NEVER fabricate fluent prose or pretend certainty on technical vocabulary. Use verified everyday words where known, include clear simple Hindi scaffolds, and mark a clear verificationDisclaimer inviting local community teachers to check dialect phrasing before mass printing.
-5. Return rich structured content matching the requested format (${payload.contentType}):
-   - Always include sections, vocabularyBridge, teacherTips, and whatsappSummary.
-   - If flashcards requested (or always as bonus study aid), populate flashcards (4–6 cards).
-   - If quiz or worksheet or practice exercises requested, populate quizQuestions (4–5 clear MCQs with answerIndex and explanation).`;
+1. Tailor for ${payload.grade} in ${payload.subject}. Teaching language: ${payload.teachingLanguage}. Student mother tongue: ${payload.studentLanguage}.
+2. Use vivid Indian examples (local flora, village life, markets, rivers, monsoon, festivals).
+3. LINGUISTIC INTEGRITY: For Ho, Mundari, Santhali, or Bodo, NEVER invent fake prose — use attested everyday terms + simple Hindi scaffolds + a respectful verificationDisclaimer.
+4. Populate 2-3 sections, 4 flashcards, 4 quizQuestions (with 0-based correctIndex), 2-3 teacherTips, and whatsappSummary.
+Return ONLY valid JSON with exact keys:
+{"title":"","subtitle":"","learningObjective":"","sections":[{"heading":"","teachingText":"","studentBridgeText":"","activityPrompt":""}],"flashcards":[{"front":"","back":"","pronunciation":"","example":""}],"quizQuestions":[{"question":"","options":[""],"correctIndex":0,"explanation":""}],"teacherTips":[""],"whatsappSummary":"","verificationDisclaimer":""}`;
 
-  const prompt = `Create a ${payload.contentType} for:
+  const prompt = `Create a ${payload.contentType}:
 Subject: ${payload.subject}
 Grade: ${payload.grade}
 Topic: ${payload.topic}
 Teaching Language: ${payload.teachingLanguage}
 Student Language: ${payload.studentLanguage}`;
 
-  const { response, model } = await generateWithGroq(apiKey, {
-    contents: prompt,
-    systemInstruction,
-    responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          subtitle: { type: Type.STRING },
-          learningObjective: { type: Type.STRING },
-          sections: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                heading: { type: Type.STRING },
-                teachingText: { type: Type.STRING },
-                studentBridgeText: { type: Type.STRING },
-                activityPrompt: { type: Type.STRING },
-              },
-              required: ['heading', 'teachingText', 'studentBridgeText', 'activityPrompt'],
-            },
-          },
-          flashcards: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                front: { type: Type.STRING },
-                back: { type: Type.STRING },
-                pronunciation: { type: Type.STRING },
-                example: { type: Type.STRING },
-              },
-              required: ['front', 'back', 'pronunciation', 'example'],
-            },
-          },
-          quizQuestions: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                question: { type: Type.STRING },
-                options: { type: Type.ARRAY, items: { type: Type.STRING } },
-                correctIndex: { type: Type.INTEGER },
-                explanation: { type: Type.STRING },
-              },
-              required: ['question', 'options', 'correctIndex', 'explanation'],
-            },
-          },
-          teacherTips: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          whatsappSummary: { type: Type.STRING },
-          verificationDisclaimer: { type: Type.STRING },
-        },
-        required: [
-          'title',
-          'subtitle',
-          'learningObjective',
-          'sections',
-          'flashcards',
-          'quizQuestions',
-          'teacherTips',
-          'whatsappSummary',
-          'verificationDisclaimer',
-        ],
-      },
+  const { data, model, latencyMs } = await callGroqJson<Record<string, unknown>>({
+    lane: 'indic',
+    system,
+    prompt,
+    temperature: 0.3,
+    maxTokens: 1700,
+    timeoutMs: 20000,
   });
 
-  const parsed = JSON.parse((response.text ?? '{}').trim());
-  if (involvesTribal && (!parsed.verificationDisclaimer || parsed.verificationDisclaimer.length < 15)) {
-    parsed.verificationDisclaimer = `Mother-tongue ${payload.studentLanguage} bridges are AI-assisted and should be reviewed by a native speaker or local cluster teacher for regional dialect accuracy.`;
+  if (
+    involvesTribal &&
+    (!data.verificationDisclaimer || String(data.verificationDisclaimer).length < 15)
+  ) {
+    data.verificationDisclaimer = `Mother-tongue ${payload.studentLanguage} bridges are AI-assisted and should be reviewed by a native speaker or local cluster teacher for regional dialect accuracy.`;
   }
 
   return {
-    ...parsed,
-    latencyMs: Date.now() - startedAt,
+    title: String(data.title || payload.topic),
+    subtitle: String(data.subtitle || ''),
+    learningObjective: String(data.learningObjective || ''),
+    sections: Array.isArray(data.sections) ? data.sections : [],
+    flashcards: Array.isArray(data.flashcards) ? data.flashcards : [],
+    quizQuestions: Array.isArray(data.quizQuestions) ? data.quizQuestions : [],
+    teacherTips: Array.isArray(data.teacherTips) ? data.teacherTips : [],
+    whatsappSummary: String(data.whatsappSummary || ''),
+    verificationDisclaimer: String(data.verificationDisclaimer || ''),
+    latencyMs,
     model,
   };
 }

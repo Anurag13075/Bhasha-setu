@@ -31,6 +31,7 @@ interface LiveVoiceTutorProps {
 const INDIAN_VOICE_LANGUAGES = [
   { id: 'Auto (Any Indian Language)', label: 'Auto-Detect', native: 'Any Indian Language' },
   { id: 'Hindi', label: 'Hindi', native: 'हिन्दी' },
+  { id: 'Hinglish', label: 'Hinglish', native: 'Roman Hindi' },
   { id: 'English', label: 'English', native: 'Indian English' },
   { id: 'Bengali', label: 'Bengali', native: 'বাংলা' },
   { id: 'Tamil', label: 'Tamil', native: 'தமிழ்' },
@@ -43,18 +44,33 @@ const INDIAN_VOICE_LANGUAGES = [
   { id: 'Odia', label: 'Odia', native: 'ଓଡ଼ିଆ' },
   { id: 'Assamese', label: 'Assamese', native: 'অসমীয়া' },
   { id: 'Urdu', label: 'Urdu', native: 'اردو' },
+  { id: 'Sanskrit', label: 'Sanskrit', native: 'संस्कृतम्' },
+  { id: 'Maithili', label: 'Maithili', native: 'मैथिली' },
+  { id: 'Bhojpuri', label: 'Bhojpuri', native: 'भोजपुरी' },
+  { id: 'Dogri', label: 'Dogri', native: 'डोगरी' },
+  { id: 'Konkani', label: 'Konkani', native: 'कोंकणी' },
+  { id: 'Nepali', label: 'Nepali', native: 'नेपाली' },
+  { id: 'Kashmiri', label: 'Kashmiri', native: 'कॉशुर / کٲشُر' },
+  { id: 'Sindhi', label: 'Sindhi', native: 'सिंधी / سنڌي' },
+  { id: 'Bodo', label: 'Bodo (Bridge)', native: 'बड़ो · Hindi Bridge' },
+  { id: 'Manipuri', label: 'Manipuri', native: 'মৈতৈলোন্' },
+  { id: 'Nagpuri', label: 'Nagpuri / Sadri', native: 'नागपुरी' },
+  { id: 'Chhattisgarhi', label: 'Chhattisgarhi', native: 'छत्तीसगढ़ी' },
+  { id: 'Rajasthani', label: 'Rajasthani', native: 'राजस्थानी' },
+  { id: 'Haryanavi', label: 'Haryanavi', native: 'हरियाणवी' },
+  { id: 'Tulu', label: 'Tulu', native: 'ತುಳು' },
   { id: 'Ho', label: 'Ho (Bridge)', native: 'हो · Hindi Bridge' },
   { id: 'Mundari', label: 'Mundari (Bridge)', native: 'मुंडारी · Hindi Bridge' },
   { id: 'Santhali', label: 'Santhali (Bridge)', native: 'संताली · Hindi Bridge' },
 ];
 
 const VOICE_PERSONAS = [
-  { id: 'Fritz-PlayAI', label: 'Fritz', tone: 'Warm & clear' },
-  { id: 'Arista-PlayAI', label: 'Arista', tone: 'Calm teacher' },
-  { id: 'Atlas-PlayAI', label: 'Atlas', tone: 'Friendly & lively' },
-  { id: 'Mason-PlayAI', label: 'Mason', tone: 'Deep & steady' },
-  { id: 'Quinn-PlayAI', label: 'Quinn', tone: 'Expressive' },
-  { id: 'Thunder-PlayAI', label: 'Thunder', tone: 'Gentle storyteller' },
+  { id: 'autumn', label: 'Autumn', tone: 'Warm & clear (EN)' },
+  { id: 'troy', label: 'Troy', tone: 'Steady teacher (EN)' },
+  { id: 'diana', label: 'Diana', tone: 'Expressive (EN)' },
+  { id: 'daniel', label: 'Daniel', tone: 'Friendly & lively (EN)' },
+  { id: 'austin', label: 'Austin', tone: 'Deep & calm (EN)' },
+  { id: 'hannah', label: 'Hannah', tone: 'Gentle storyteller (EN)' },
 ];
 
 const QUICK_PROMPTS = [
@@ -80,6 +96,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     isMuted,
     liveUserCaption,
     liveAiCaption,
+    lastLatencyMs,
     transcripts,
     inputLevelRef,
     outputLevelRef,
@@ -98,7 +115,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
       ? initialLanguage
       : 'Auto (Any Indian Language)'
   );
-  const [selectedVoice, setSelectedVoice] = useState<string>('Fritz-PlayAI');
+  const [selectedVoice, setSelectedVoice] = useState<string>('autumn');
   const [talkMode, setTalkMode] = useState<'tap-or-live' | 'hold-to-talk'>('tap-or-live');
   const [showCaptions, setShowCaptions] = useState(true);
   const [showTranscriptDrawer, setShowTranscriptDrawer] = useState(false);
@@ -260,7 +277,10 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     if (!isOnline) return 'Offline · Connect to talk';
     if (status === 'connecting') return 'Connecting to Groq Voice...';
     if (status === 'thinking') return 'Thinking & preparing voice reply...';
-    if (status === 'speaking') return 'Speaking · Tap orb to ask next';
+    if (status === 'speaking')
+      return lastLatencyMs
+        ? `Speaking · ${(lastLatencyMs / 1000).toFixed(2)}s Groq`
+        : 'Speaking · Tap orb to ask next';
     if (status === 'listening') {
       if (talkMode === 'hold-to-talk') return 'Listening while you hold...';
       if (engineMode === 'voice-turn') return 'Listening... Tap orb when finished';

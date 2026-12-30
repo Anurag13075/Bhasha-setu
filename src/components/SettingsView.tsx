@@ -332,9 +332,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
             <p className="text-[#526057]">
               {isOnline
-                ? serverGroqReady
-                  ? 'Connected · Groq voice & tutor ready'
-                  : 'Connected · Checking service'
+                ? serverGroqReady === true
+                  ? 'Connected · Groq LPU & voice ready'
+                  : serverGroqReady === false
+                    ? 'GROQ_API_KEY missing on server — add in Vercel Production env vars & redeploy'
+                    : 'Connected · Checking service'
                 : 'Offline · Saved lessons available locally'}
             </p>
           </div>

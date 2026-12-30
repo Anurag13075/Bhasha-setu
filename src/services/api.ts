@@ -1,6 +1,7 @@
 import type {
   AppLanguage,
   AuthUser,
+  ConceptPrismResult,
   GeneratedContentResult,
   LanguageName,
   TranslationResult,
@@ -28,16 +29,41 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-export async function checkApiHealth(): Promise<{ status: string; groqConfigured: boolean }> {
+export async function checkApiHealth(): Promise<{
+  status: string;
+  groqConfigured: boolean;
+  runtime?: string;
+  models?: { fast: string; indic: string; transcribe: string; tts: string };
+  supportedLanguages?: number;
+}> {
   const res = await fetch('/api/health');
   return parseJsonResponse(res);
+}
+
+export async function requestConceptPrism(params: {
+  input: string;
+  targetLanguage: string;
+  regionContext: string;
+  grade: string;
+}): Promise<ConceptPrismResult> {
+  const res = await fetch('/api/concept-prism', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse<ConceptPrismResult>(res);
 }
 
 export async function requestSpeechAudio(params: {
   text: string;
   voiceName?: string;
   speed?: number;
-}): Promise<{ audioBase64: string; mimeType: string }> {
+}): Promise<{
+  audioBase64: string | null;
+  mimeType: string;
+  speechLocale?: string;
+  ttsUnavailable?: boolean;
+}> {
   const res = await fetch('/api/speech', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

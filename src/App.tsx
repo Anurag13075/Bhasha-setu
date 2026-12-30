@@ -3,6 +3,7 @@ import { AnimatePresence } from 'motion/react';
 import { AITutor } from './components/AITutor';
 import { AppShell } from './components/AppShell';
 import { AuthModal } from './components/AuthModal';
+import { ConceptPrism } from './components/ConceptPrism';
 import { ContentGenerator } from './components/ContentGenerator';
 import { LandingPage } from './components/LandingPage';
 import { LanguageStudio } from './components/LanguageStudio';
@@ -345,6 +346,14 @@ export default function App() {
             />
           ))}
 
+        {activeRoute === 'prism' && (
+          <ConceptPrism
+            profile={profile}
+            onSaveLesson={handleSaveLesson}
+            onShareCard={setShareCard}
+          />
+        )}
+
         {activeRoute === 'classroom' && (
           <LiveClassroom
             profile={profile}
@@ -375,6 +384,7 @@ export default function App() {
             onSaveLesson={handleSaveLesson}
             onShareCard={setShareCard}
             onOpenVoiceMode={() => setVoiceModeOpen(true)}
+            onOpenPrism={() => handleNavigate('prism')}
           />
         )}
 

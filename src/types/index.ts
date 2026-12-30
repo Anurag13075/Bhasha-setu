@@ -3,6 +3,7 @@ export type UserRole = 'teacher' | 'student';
 export type AppLanguage =
   | 'English'
   | 'Hindi'
+  | 'Hinglish'
   | 'Bengali'
   | 'Tamil'
   | 'Telugu'
@@ -12,7 +13,23 @@ export type AppLanguage =
   | 'Malayalam'
   | 'Punjabi'
   | 'Odia'
+  | 'Assamese'
   | 'Urdu'
+  | 'Sanskrit'
+  | 'Maithili'
+  | 'Bhojpuri'
+  | 'Dogri'
+  | 'Konkani'
+  | 'Nepali'
+  | 'Kashmiri'
+  | 'Sindhi'
+  | 'Bodo'
+  | 'Manipuri'
+  | 'Nagpuri'
+  | 'Chhattisgarhi'
+  | 'Rajasthani'
+  | 'Haryanavi'
+  | 'Tulu'
   | 'Ho'
   | 'Mundari'
   | 'Santhali';
@@ -24,6 +41,7 @@ export type AppRoute =
   | 'landing'
   | 'onboarding'
   | 'home'
+  | 'prism'
   | 'tutor'
   | 'classroom'
   | 'translator'
@@ -95,6 +113,7 @@ export interface TutorGlossaryItem {
 }
 
 export interface TutorStructuredReply {
+  detectedLanguage?: string;
   title: string;
   simpleAnswerHindi: string;
   simpleAnswerEnglish: string;
@@ -106,6 +125,49 @@ export interface TutorStructuredReply {
   whatsappTakeaway: string;
   verificationNote: string;
   latencyMs?: number;
+  model?: string;
+}
+
+export interface ConceptPrismBridgeStep {
+  motherTongueTerm: string;
+  phonetic: string;
+  linkTermHi: string;
+  academicTermEn: string;
+  note: string;
+  needsVerification: boolean;
+}
+
+export interface ConceptPrismResult {
+  detectedLanguage: string;
+  conceptTitle: string;
+  literalMachineTranslation: string;
+  whyLiteralFails: string;
+  classroomBridge: string;
+  phoneticGuide: string;
+  culturalAnalogy: {
+    region: string;
+    title: string;
+    story: string;
+    connection: string;
+  };
+  registers: {
+    homeVoice: string;
+    classroomVoice: string;
+    examVoice: string;
+  };
+  bridgeSteps: ConceptPrismBridgeStep[];
+  misconceptionTrap: {
+    wrongIdea: string;
+    correction: string;
+  };
+  oralCheckQuestion: {
+    question: string;
+    expectedAnswer: string;
+  };
+  confidence: 'high' | 'medium' | 'low' | string;
+  linguisticWarning: string;
+  latencyMs?: number;
+  model?: string;
 }
 
 export interface TutorMessage {

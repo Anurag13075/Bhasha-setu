@@ -8,6 +8,7 @@ import {
   GraduationCap,
   MessageCircle,
   Mic,
+  Sparkles,
   WifiOff,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -125,6 +126,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <a href="#features" className="hover:text-[#174D38] transition-colors whitespace-nowrap">
               Features
             </a>
+            <button
+              type="button"
+              onClick={() => onJumpToRoute('prism')}
+              className="hover:text-[#B85D3B] text-[#B85D3B] font-semibold transition-colors whitespace-nowrap"
+            >
+              Concept Prism
+            </button>
             <a href="#languages" className="hover:text-[#174D38] transition-colors whitespace-nowrap">
               Languages
             </a>
@@ -229,6 +237,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <AudioLines className="w-3.5 h-3.5 text-[#0E1729]" aria-hidden="true" />
                   </span>
                   <span>{t.talkVoiceTutor}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onJumpToRoute('prism')}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#B85D3B]/40 bg-[#FBF1EC] px-5 py-3.5 text-sm font-medium text-[#B85D3B] hover:bg-[#F5E4DC] transition-all min-h-[48px] whitespace-nowrap"
+                >
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  <span>Concept Prism · Not Google Translate</span>
                 </button>
               </div>
 
