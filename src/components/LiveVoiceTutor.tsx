@@ -93,6 +93,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     status,
     isCallActive,
     isUserSpeaking,
+    micMeter,
     error,
     isMuted,
     liveUserCaption,
@@ -103,6 +104,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
     outputLevelRef,
     startLiveCall,
     endCall,
+    unlockAudio,
     toggleMute,
     setVoiceMode,
     beginHoldRecording,
@@ -296,6 +298,7 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.22 }}
+      onPointerDown={unlockAudio}
       className="fixed inset-0 z-50 bg-black text-white flex flex-col justify-between overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
@@ -397,6 +400,24 @@ export const LiveVoiceTutor: React.FC<LiveVoiceTutorProps> = ({
           >
             {statusLabel}
           </p>
+
+          {/* Subtle real-time mic activity bar so you immediately see it hearing you */}
+          {isCallActive && !isMuted && status === 'listening' && (
+            <div className="mx-auto flex h-3 items-center justify-center gap-1" aria-hidden="true">
+              {[0.45, 0.85, 1.0, 0.85, 0.45].map((weight, i) => {
+                const h = Math.max(3, Math.min(12, Math.round(3 + micMeter * weight * 14)));
+                return (
+                  <span
+                    key={i}
+                    style={{ height: `${h}px` }}
+                    className={`w-1 rounded-full transition-all duration-75 ${
+                      isUserSpeaking ? 'bg-[#6B9BFF]' : 'bg-white/35'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
 
           {error && (
             <p className="text-xs text-[#E58D6E] bg-white/5 border border-[#E58D6E]/30 rounded-xl px-3.5 py-2 leading-relaxed">
